@@ -86,14 +86,13 @@ import {
   vcRoutes,
   VCService,
   verifyRoutes,
-  helixStatusListIssuers,
   type DIDDocument,
   type DidResolver,
   type RedisLike,
   type RedisPubSubLike,
   type Signer,
 } from '@helixid/core';
-import { SelfCustodyOnlyKeyStore, selfCustodyAuthorize } from './self-custody.js';
+import { SELF_CUSTODY_ONLY_DEFAULTS, SelfCustodyOnlyKeyStore, selfCustodyAuthorize } from './self-custody.js';
 import { registryOnboarding } from './registry.js';
 
 const config = loadConfigFromEnv();
@@ -170,8 +169,9 @@ const vcService = new VCService(
   statusListCache,
   config.STATUS_LIST_CACHE_L1_TTL_SECONDS,
 );
-// Agent self-custody has been retired — every agent's private key is now
-// generated and held here, encrypted with this one shared master key. Unset
+// The legacy onboarding route (POST /v1/onboard) generates each agent's
+// private key here and holds it encrypted with this one shared master key
+// (agents made through the custody routes hold their own key). Unset
 // in dev falls back to a random per-process key (fine for local dev; means
 // encrypted DidKey rows don't survive a restart in that mode) — same
 // pattern as HOSTED_ACCESS_TOKEN_SECRET below it.
@@ -450,9 +450,9 @@ await app.register(eventRoutes, { prefix: '/v1/events', signals: revocationSigna
 await app.register(verifyRoutes, {
   prefix: '/v1/verify',
   allowLoopbackHttp: config.NODE_ENV !== 'production',
-  // The Helix issuer keeps the identity list every hosted card names (§10.3); without
-  // this binding the spec-strict keeper rule refuses every Helix-hosted agent here.
-  statusListIssuers: helixStatusListIssuers(config.HELIX_ISSUER_DID, config.API_BASE_URL),
+  // No status-list binding: every agent's DID document names the issuer (HELIX_ISSUER_DID) as its
+  // controller, the issuer signs the agent's identity credential and its list, and the verifier
+  // accepts the list the controller signs.
 });
 await app.register(sessionRoutes, {
   prefix: '/v1/sessions',
@@ -491,6 +491,8 @@ await app.register(custodyRoutes, {
     await selfCustodyAuthorizer(request, action);
     if (action.action === 'createAgent') onboarding.check(request);
   },
+  // helixid holds no private keys, so its default is the owner's own key (core's built-in default is a Helix-held key).
+  defaultsOf: () => SELF_CUSTODY_ONLY_DEFAULTS,
   // Registry v3: the "Make discoverable" choice; a discoverable agent is registered with the Helix registry once active.
   onCreated: (request, result) => (result.subjectType === 'agent' ? onboarding.created(request, result.did) : undefined),
   onActivated: (_request, result) => onboarding.activated(result),

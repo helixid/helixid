@@ -26,7 +26,6 @@
 
 import { createLocalVerifier } from '@helixid/mcp-middleware';
 import {
-  API,
   call,
   cardOf,
   createSelfCustodyAgent,
@@ -57,15 +56,13 @@ async function main(): Promise<void> {
   const chain = [await rootHop(agent.did, service.did, [SCOPE])];
   console.log(`    service ${service.did}\n    agent   ${agent.did}`);
 
-  // The service's own verifier. Its only Helix-specific setting binds the
-  // Helix issuer to the status list every hosted card names (keeper rule,
-  // SPEC-ENTITY-CARD §10.3); everything else is read from public documents.
-  const health = await call<{ issuerDid: string }>('GET', '/health', undefined, false);
+  // The service's own verifier. It needs no Helix-specific setting: the list
+  // behind an agent's card is signed by the controller its DID document
+  // names (here the issuer DID), and everything is read from public documents.
   const verifier = createLocalVerifier({
     serviceDid: service.did,
     catalog: [SCOPE, OTHER_SCOPE],
     allowLoopbackHttp: true,
-    statusListIssuers: { [health.issuerDid]: [`${API}/v1/status-list/helix-status-list-1`] },
     reportVerification: () => undefined,
   });
   type Result = Awaited<ReturnType<typeof verifier.verify>>;

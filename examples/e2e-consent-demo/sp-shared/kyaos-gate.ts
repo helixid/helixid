@@ -59,22 +59,14 @@ export interface Gate {
   sign(request: { method: string; params: Record<string, unknown> }, result: Record<string, unknown>, outcome: 'allowed' | 'needs_authorization' | 'denied', clientDid?: string): Promise<Record<string, unknown>>;
 }
 
-/** The Helix issuer keeps its own list: what a service binds so an agent card's revocation entry is read (SPEC-ENTITY-CARD §10.3). */
-async function helixStatusListBinding(helixApiUrl: string): Promise<Record<string, string[]> | undefined> {
-  const health = (await (await fetch(`${helixApiUrl}/health`)).json().catch(() => ({}))) as { issuerDid?: string };
-  return health.issuerDid ? { [health.issuerDid]: [`${helixApiUrl}/v1/status-list/helix-status-list-1`] } : undefined;
-}
-
 export async function createGate(options: GateOptions): Promise<Gate> {
   const signer = new kyaos.EnvSigner({ did: options.serviceDid, envVar: 'SP_KEY', env: { SP_KEY: options.signingKey } });
-  const statusListIssuers = await helixStatusListBinding(options.helixApiUrl);
   const verifier = createLocalVerifier({
     serviceDid: options.serviceDid,
     catalog: options.catalog,
     allowLoopbackHttp: options.allowLoopbackHttp,
     // Every scope here is the user's: an agent gets it only through the user's consent, never on its own authority.
     allowOwnAuthority: false,
-    ...(statusListIssuers === undefined ? {} : { statusListIssuers }),
     log: () => undefined,
   });
   const consent = createHelixConsent({

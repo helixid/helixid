@@ -116,21 +116,13 @@ function buildServer(): McpServer {
   return server;
 }
 
-/** HelixID's own status list, bound so a card's revocation entry is read (SPEC-ENTITY-CARD §10.3). */
-async function helixStatusListBinding(): Promise<Record<string, string[]> | undefined> {
-  const health = (await (await fetch(`${env.helixApiUrl}/health`)).json().catch(() => ({}))) as { issuerDid?: string };
-  return health.issuerDid ? { [health.issuerDid]: [`${env.helixApiUrl}/v1/status-list/helix-status-list-1`] } : undefined;
-}
-
 const service = await loadService();
 const signer = new EnvSigner({ did: service.did, envVar: 'SERVICE_KEY', env: { SERVICE_KEY: service.signingKey } });
-const statusListIssuers = await helixStatusListBinding();
 const verifier = createLocalVerifier({
   serviceDid: service.did,
   catalog: [SCOPES.FLIGHTS_READ, SCOPES.FLIGHTS_BOOK],
   fetch: helixFetch,
   allowLoopbackHttp: true,
-  ...(statusListIssuers ? { statusListIssuers } : {}),
   log: () => undefined,
 });
 

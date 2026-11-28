@@ -3,6 +3,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import { custodyRoutes, type CustodyAction } from '@helixid/core';
 import {
   SELF_CUSTODY_ONLY_CODE,
+  SELF_CUSTODY_ONLY_DEFAULTS,
   SelfCustodyOnlyError,
   SelfCustodyOnlyKeyStore,
   selfCustodyAuthorize,
@@ -70,7 +71,8 @@ describe("core's custody routes with helixid's hook", () => {
       createOwner: vi.fn(),
     };
     const instance = Fastify({ logger: false });
-    await instance.register(custodyRoutes, { prefix: '/v1', custodyService: service as never, authorize: selfCustodyAuthorize(ADMIN) });
+    // As server.ts registers them: helixid's own default, since core's built-in one is a Helix-held key.
+    await instance.register(custodyRoutes, { prefix: '/v1', custodyService: service as never, authorize: selfCustodyAuthorize(ADMIN), defaultsOf: () => SELF_CUSTODY_ONLY_DEFAULTS });
     return { instance, service };
   }
 
@@ -101,5 +103,15 @@ describe("core's custody routes with helixid's hook", () => {
     expect(res.statusCode, res.body).toBe(201);
     expect(res.json()).toMatchObject({ keyCustody: 'self', enrollmentToken: 'enroll:x' });
     expect(service.createAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults to the owner's own key: an agent created with no keyCustody is not asked for a Helix-held one", async () => {
+    const { instance, service } = await app();
+    expect(SELF_CUSTODY_ONLY_DEFAULTS).toEqual({ defaultKeyCustody: 'self', defaultDidHosting: 'helix' });
+    const defaults = await instance.inject({ method: 'GET', url: '/v1/custody/defaults', headers: { 'x-admin-api-key': ADMIN } });
+    expect(defaults.json()).toEqual({ custody: { defaultKeyCustody: 'self', defaultDidHosting: 'helix' }, source: 'account' });
+    const res = await post(instance, '/v1/agents', { name: 'No choice made' });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(service.createAgent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ defaults: SELF_CUSTODY_ONLY_DEFAULTS }));
   });
 });

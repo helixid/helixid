@@ -71,15 +71,13 @@ export async function agentSigner(identity: AgentIdentity): Promise<kyaos.Signer
 /**
  * The service's in-process verifier (story F-2): DID documents, cards and
  * status lists read from their publishers, nothing asked of a Helix database.
- * Against a local helixid it reads http on loopback, and binds the Helix
- * issuer to its identity status list (the list every hosted card names,
- * SPEC-ENTITY-CARD §10.3).
+ * Against a local helixid it reads http on loopback. No status-list
+ * setting is needed: the list behind an agent's card is signed by the
+ * controller its DID document names.
  */
 export async function serviceVerifier(serviceDid: string): Promise<LocalVerifier> {
-  const health = (await (await fetch(`${helixApiUrl}/health`)).json()) as { issuerDid: string };
   return createLocalVerifier({
     serviceDid,
     allowLoopbackHttp: true,
-    statusListIssuers: { [health.issuerDid]: [`${helixApiUrl}/v1/status-list/helix-status-list-1`] },
   });
 }
