@@ -72,7 +72,7 @@ API-backed client. Construct with no args for SDK-only mode, or with API base UR
 | `checkVCStatus(vc)` | Return `active`, `revoked`, or `expired`. |
 | `fetchSessionPublicKey()` | Fetch public key for API-issued session JWTs. |
 | `verifySessionToken(token, publicKeyHex)` | Verify API session token locally. |
-| `onboardAgent(enrollmentToken, domains?)` | Redeem an enrollment token; server generates and holds the agent's key (agent self-custody is retired). |
+| `onboardAgent(enrollmentToken, domains?)` | Redeem an enrollment token; the legacy route, where the server generates and holds the agent's key. New agents use `helix init` and hold their own key. |
 | `signVP(did, targetService, options?)` | Sign a VP on behalf of a server-custody agent; options `userDid`, `grantVC`, `vcId` (server- or enterprise-side, depending on `apiKey`). |
 | `delegateAuthority(did, to, scopes, expiresIn, options?)` | Delegate a slice of a server-custody agent's authority to another DID. |
 | `requestUserChallenge(userDid)` | Request user verification challenge. |
