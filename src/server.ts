@@ -70,10 +70,12 @@ import {
   ConsentRepository,
   ConsentService,
   UserKeyService,
+  userKeyGrantsFrom,
   DbKeyStore,
   WrappedKeyRepository,
   resolveKeyEncryptionKey,
   consentAgentScopes,
+  consentAgentName,
   consentServiceDirectory,
   ServiceProviderService,
   ServiceRepository,
@@ -290,7 +292,7 @@ const consentKeyStore = new DbKeyStore({
   keyEncryptionKeyId: consentKeyEncryption.keyEncryptionKeyId,
 });
 const consentRepository = new ConsentRepository(prisma, sqlite);
-const userKeyService: UserKeyService = new UserKeyService({ repo: consentRepository, keyStore: consentKeyStore, audit: auditTrail });
+const userKeyService: UserKeyService = new UserKeyService({ repo: consentRepository, keyStore: consentKeyStore, grantsOf: userKeyGrantsFrom(credentialService), audit: auditTrail });
 const consentService = new ConsentService({
   repo: consentRepository,
   userKeys: userKeyService,
@@ -300,6 +302,7 @@ const consentService = new ConsentService({
   apiBaseUrl: config.API_BASE_URL,
   serviceOf: consentServiceDirectory({ services: serviceRepository, custody: custodyService }),
   agentScopesOf: consentAgentScopes(serviceProviderService),
+  agentNameOf: consentAgentName(vcService),
   audit: auditTrail,
   requestTtlSeconds: config.CONSENT_REQUEST_TTL_SECONDS,
   maxWindowSeconds: config.CONSENT_MAX_WINDOW_SECONDS,
@@ -437,6 +440,13 @@ await app.register(statusListRoutes, {
   prefix: '/v1/status-list',
   statusLists: statusListService,
   adminApiKey: config.HELIX_ADMIN_API_KEY,
+  // An agent of this server takes an entry on its own list for a link it signs itself, and hands Helix its copy.
+  signedEntryClaims: {
+    resolveDid: resolvePublicDid,
+    apiBaseUrl: config.API_BASE_URL,
+    mayClaim: async (did: string): Promise<boolean> => (await consentAgentScopes(serviceProviderService)(did)) !== undefined,
+    storeLink: (link: unknown, signerDid: string, requestId: string) => credentialService.registerLink(link, signerDid, resolvePublicDid, requestId),
+  },
 });
 // KYA-OS story L3-C: signed revocation requests, cascading, and the revocation signal (SSE + RFC 8935 push).
 await app.register(revocationRoutes, {
