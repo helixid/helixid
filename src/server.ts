@@ -271,7 +271,8 @@ const custodyService = new CustodyService({
   host: config.DID_DOMAIN,
   didCache,
   recheck: custodyRecheckSettings(config),
-  credentialDetails: credentialCardDetails(vcService, { actsOnUserConsent: (did) => consentRepository.hasRequestForAgent(did), omitResponsibleParty: true }),
+  // An agent's card: its active base visas (capability attestations); no responsible party, no identity credential.
+  credentialDetails: credentialCardDetails(vcService),
   // KYA-OS story C-E: a self-custody agent rotates its key with the SDK's rotateKey();
   // both keys stay listed for KEY_ROTATION_OVERLAP_SECONDS, and its leaf hops are reissued.
   rotationOverlapSeconds: config.KEY_ROTATION_OVERLAP_SECONDS,
@@ -302,15 +303,14 @@ const consentService = new ConsentService({
   apiBaseUrl: config.API_BASE_URL,
   serviceOf: consentServiceDirectory({ services: serviceRepository, custody: custodyService }),
   agentScopesOf: consentAgentScopes(serviceProviderService),
-  agentNameOf: consentAgentName(vcService),
+  agentNameOf: consentAgentName(custodyService),
   audit: auditTrail,
   requestTtlSeconds: config.CONSENT_REQUEST_TTL_SECONDS,
   maxWindowSeconds: config.CONSENT_MAX_WINDOW_SECONDS,
 });
-// Cards of agents acting on user consent leave responsibleParty out (L3-H): each chain's root is its own.
-// Own authority (four-clients, 2026-11-24): agent cards name no responsibleParty, so an agent may call a
-// service that opts in on its own attested capabilities; a chain it carries is checked against its own root.
-const consentCardDetails = credentialCardDetails(vcService, { actsOnUserConsent: (did) => consentRepository.hasRequestForAgent(did), omitResponsibleParty: true });
+// Agent cards carry their active base visas and name no responsible party: an agent may act on its own attested
+// capabilities, and a chain it carries is checked against its own first link.
+const consentCardDetails = credentialCardDetails(vcService);
 
 // Own-hosted agents waiting for their documents are re-checked in the background.
 const custodyRecheck = new CustodyRecheckScheduler(custodyService, { tickSeconds: config.CUSTODY_RECHECK_TICK_SECONDS });
@@ -432,7 +432,6 @@ await app.register(registryRoutes, {
 await app.register(vcRoutes, {
   prefix: '/v1/vcs',
   vcService,
-  credentialService,
   statusLists: statusListService,
   adminApiKey: config.HELIX_ADMIN_API_KEY,
 });

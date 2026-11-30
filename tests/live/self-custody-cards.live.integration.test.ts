@@ -41,7 +41,7 @@ describe('Self-custody onboarding and hosted cards Live Integration', () => {
     return call('GET', new URL(String(url)).pathname, undefined, false);
   }
 
-  it('enrolls a self-custody agent with only its public key, then serves its DID document and a card with attestations, responsible party and revocation', async () => {
+  it('enrolls a self-custody agent with only its public key, then serves its DID document and a card with its base visas, no responsible party and no revocation entry', async () => {
     const created = await call('POST', '/v1/agents', { name: `Self Agent ${Date.now()}`, scopes: ['orders:read'], ownerDid, keyCustody: 'self' });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body).toMatchObject({ keyCustody: 'self', didHosting: 'helix', status: 'pending_key' });
@@ -79,9 +79,10 @@ describe('Self-custody onboarding and hosted cards Live Integration', () => {
     const card = await hosted(challenge.body['cardUrl']);
     expect(card.status, JSON.stringify(card.body)).toBe(200);
     expect(card.body['id']).toBe(did);
-    // Own authority (registry v3): no agent card names a responsibleParty, so a service may accept the agent on its own attested capabilities.
+    // No agent card names a responsibleParty, so a service may accept the agent on its own attested capabilities.
     expect(card.body['responsibleParty']).toBeUndefined();
-    expect(card.body['revocation']).toBeDefined();
+    // An agent has no identity credential, so its card has no revocation entry: each base visa carries its own status.
+    expect(card.body['revocation']).toBeUndefined();
     const capabilities = card.body['capabilities'] as { name: string; attestations: { vc: { type: string[] } }[] }[];
     const ordersRead = capabilities.find((entry) => entry.name === 'orders:read');
     expect(ordersRead?.attestations.length).toBeGreaterThan(0);
