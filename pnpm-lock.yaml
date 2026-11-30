@@ -22,8 +22,8 @@ importers:
         specifier: ^5.2.6
         version: 5.2.6
       '@helixid/core':
-        specifier: ^4.1.0
-        version: 4.1.0(magicast@0.5.4)(prisma@7.10.0(@types/react@19.3.0)(better-sqlite3@12.11.1)(magicast@0.5.4)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3))(typescript@5.9.3)
+        specifier: ^5.0.0
+        version: 5.0.0(magicast@0.5.4)(prisma@7.10.0(@types/react@19.3.0)(better-sqlite3@12.11.1)(magicast@0.5.4)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3))(typescript@5.9.3)
       '@prisma/adapter-pg':
         specifier: ^7.10.0
         version: 7.10.0
@@ -50,8 +50,8 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2(bn.js@5.2.5)(react-native@0.87.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.2.8))
       '@helixid/sdk-js':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^2.0.0
+        version: 2.0.0
       '@types/node':
         specifier: ^20.19.43
         version: 20.19.43
@@ -125,11 +125,11 @@ importers:
         specifier: ^2.15.0
         version: 2.32.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))
       '@helixid/mcp-middleware':
-        specifier: ^1.0.0
-        version: 1.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)
+        specifier: ^2.0.0
+        version: 2.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)
       '@helixid/sdk-js':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^2.0.0
+        version: 2.0.0
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
@@ -164,11 +164,11 @@ importers:
         specifier: ^0.68.0
         version: 0.68.0(zod@3.25.76)
       '@helixid/mcp-middleware':
-        specifier: ^1.0.0
-        version: 1.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)
+        specifier: ^2.0.0
+        version: 2.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)
       '@helixid/sdk-js':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^2.0.0
+        version: 2.0.0
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.30.0(zod@3.25.76)
@@ -662,8 +662,8 @@ packages:
     peerDependencies:
       bn.js: 5.2.3
 
-  '@helixid/core@4.1.0':
-    resolution: {integrity: sha512-dz5FahJgu+tM2Q+hakL3BCT7tL9HL0TVUe34q+KK0DF8uBR3UnQazmd6tjsUYm2H00MIcfHNiLjyR938xxQeNQ==}
+  '@helixid/core@5.0.0':
+    resolution: {integrity: sha512-b5t+L9bSDRu7eJ/OqTecOJ8GmfmJRSQ6EDw1LuHrzqqBE1wE2dspNUbAF5O+NTmuUzZ2Uxw5ElDshBNF8D663Q==}
     engines: {node: ^20.19.0 || >=22.12.0, pnpm: '>=9.0.0'}
     hasBin: true
 
@@ -686,8 +686,8 @@ packages:
       '@modelcontextprotocol/sdk':
         optional: true
 
-  '@helixid/mcp-middleware@1.0.0':
-    resolution: {integrity: sha512-KG9/Gb7ojUl5DtHVeRdyb1nZBG95cTwqB8z7Gss2/f5LbADhL7fY1ZWePkiHr3xx7T72wnjRbomPHtbbltW8eA==}
+  '@helixid/mcp-middleware@2.0.0':
+    resolution: {integrity: sha512-TagTFdm0bOFFA97Ekw8S5PyQvCbpeEUQgLxW4QJsMilBYMJxrjEiCxhO6oy0ybcPheGUOzVFRScdR5PXbt3nDw==}
     peerDependencies:
       '@aws-sdk/client-dynamodb': ^3.0.0
       '@aws-sdk/lib-dynamodb': ^3.0.0
@@ -711,6 +711,9 @@ packages:
 
   '@helixid/sdk-js@1.0.0':
     resolution: {integrity: sha512-ZmdGVFmaHEpF2Z6J2yWAD9WYuzLroa8OFFicjdL5TwLeZTNEUyIxnTpfNXt74/ikvLKTVLz09NbZELBvMaQGOA==}
+
+  '@helixid/sdk-js@2.0.0':
+    resolution: {integrity: sha512-2SMe6GzBa8XTTy4X1RXI9Hi4E8+O3ch2COr90QzO8BTUtUI7becHGkSFwVmSkKoaOi9+BF1TPOzNlJXgBSxuGw==}
 
   '@hiero-did-sdk/cache@0.1.8':
     resolution: {integrity: sha512-HGC4ckyzK6ollXzwliEcyy9398srz2eSmBbYBFQawc/D3wCqK1Dd2jHhhQoutsUp8s/7+EhpB4urZ3CSOHFjBA==}
@@ -4452,7 +4455,7 @@ snapshots:
       - react-native
       - supports-color
 
-  '@helixid/core@4.1.0(magicast@0.5.4)(prisma@7.10.0(@types/react@19.3.0)(better-sqlite3@12.11.1)(magicast@0.5.4)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3))(typescript@5.9.3)':
+  '@helixid/core@5.0.0(magicast@0.5.4)(prisma@7.10.0(@types/react@19.3.0)(better-sqlite3@12.11.1)(magicast@0.5.4)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3))(typescript@5.9.3)':
     dependencies:
       '@fastify/sensible': 6.0.5
       '@fastify/swagger': 9.8.1
@@ -4503,9 +4506,9 @@ snapshots:
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.30.0(zod@3.25.76)
 
-  '@helixid/mcp-middleware@1.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)':
+  '@helixid/mcp-middleware@2.0.0(@modelcontextprotocol/sdk@1.30.0(zod@3.25.76))(ioredis@5.11.1)':
     dependencies:
-      '@helixid/sdk-js': 1.0.0
+      '@helixid/sdk-js': 2.0.0
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
     optionalDependencies:
@@ -4525,6 +4528,12 @@ snapshots:
       zod: 3.25.76
 
   '@helixid/sdk-js@1.0.0':
+    dependencies:
+      '@noble/ed25519': 2.3.0
+      '@noble/hashes': 1.8.0
+      zod: 3.25.76
+
+  '@helixid/sdk-js@2.0.0':
     dependencies:
       '@noble/ed25519': 2.3.0
       '@noble/hashes': 1.8.0
