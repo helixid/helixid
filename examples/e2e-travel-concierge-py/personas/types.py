@@ -21,7 +21,8 @@ class Persona:
     # What its Entity Card attests. What it may do never exceeds it.
     scopes: List[str]
     agent_did: str
-    # Its identity credential: revoking it revokes the agent.
+    # Its first base visa (the vcId helix init answers); empty for an agent attested for nothing.
+    # Revoking the agent is POST /v1/agents/:did/revoke, which revokes all its base visas.
     vc_id: str = ""
     revoked_at: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict)

@@ -152,7 +152,7 @@ app.post('/onboard-agent', async (req, res) => {
       bootstrapToken,
     });
     await addPersona(persona);
-    console.log(`[Agent] Onboarded persona "${persona.id}" (${persona.scopes.join(', ')}) DID ${did}, VC ${vcId}.`);
+    console.log(`[Agent] Onboarded persona "${persona.id}" (${persona.scopes.join(', ')}) DID ${did}, first base visa ${vcId || 'none'}.`);
     return res.status(201).json({ persona: toPublic(persona) });
   } catch (error) {
     return refusal(res, error, 'onboard failed');
@@ -177,8 +177,9 @@ app.post('/call-tool', async (req, res) => {
 });
 
 // ── Demo admin action: revoke the selected agent ───────────────────────────
-// Its identity credential: the revocation entry on its Entity Card flips on
-// the live status list, and the service reads it on the next call. A
+// POST /v1/agents/:did/revoke (admin key): helixid revokes all the agent's
+// base visas and the links it issued, and stops serving its DID document and
+// card (410). The service reads the status lists live on the next call. A
 // hand-off the agent started stops working too: the service refuses a chain
 // whose starting agent is revoked.
 interface RevokeBody {
@@ -194,14 +195,17 @@ app.post('/revoke-agent', async (req, res) => {
   if (!persona) {
     return res.status(404).json({ error: `Unknown persona: ${personaId}` });
   }
-  if (!persona.vcId) return res.status(409).json({ error: `Persona "${personaId}" has no credential to revoke` });
-
   try {
-    const result = await admin<{ revokedAt?: string }>('POST', `/v1/vcs/${encodeURIComponent(persona.vcId)}/revoke`);
-    const revokedAt = result.revokedAt ?? new Date().toISOString();
+    const result = await admin<{ revokedAttestations?: string[]; revokedLinks?: string[]; didDeactivated?: boolean }>(
+      'POST',
+      `/v1/agents/${encodeURIComponent(persona.agentDid)}/revoke`,
+    );
+    const revokedAt = new Date().toISOString();
+    const revokedBaseVisas = result.revokedAttestations ?? [];
+    const revokedLinks = result.revokedLinks ?? [];
     const updated = await updatePersona(persona.id, { revokedAt });
-    console.log(`[Agent] Revoked persona "${persona.id}": credential ${persona.vcId}.`);
-    return res.json({ persona: toPublic(updated), vcId: persona.vcId, revoked: true, revokedAt });
+    console.log(`[Agent] Revoked persona "${persona.id}" ${persona.agentDid}: ${revokedBaseVisas.length} base visa(s), ${revokedLinks.length} link(s).`);
+    return res.json({ persona: toPublic(updated), revoked: true, revokedAt, revokedBaseVisas, revokedLinks, didDeactivated: result.didDeactivated ?? false });
   } catch (error) {
     return refusal(res, error, 'revoke failed');
   }
@@ -220,7 +224,7 @@ async function ensureDelegationPersona(input: { id: string; displayName: string;
     return updatePersona(existing.id, { ...fresh, revokedAt: undefined });
   }
   await addPersona(persona);
-  console.log(`[Agent] Created delegation demo persona "${persona.id}" DID ${did}, VC ${vcId}.`);
+  console.log(`[Agent] Created delegation demo persona "${persona.id}" DID ${did}, first base visa ${vcId || 'none'}.`);
   return persona;
 }
 

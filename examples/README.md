@@ -156,11 +156,13 @@ KYA-OS SDKs are published they run against the local SDK checkouts, as
   the agent's DID document, keys and card from where they are published, then
   shows each check refusing on purpose (request hash, audience, nonce,
   attenuation, a cached status read held to L2, a revoked hand-off).
-- [`revocation-check.ts`](./revocation-check.ts): the agent's identity
-  credential revoked (`POST /v1/vcs/:id/revoke`, the bit set on the status
-  list, the next call refused `status_revoked`), its renewal refused, a
-  replacement agent enrolled, and that agent's credential renewed before it
-  expires (`POST /v1/vcs/:id/renew`).
+- [`revocation-check.ts`](./revocation-check.ts): the agent's base visa for
+  the scope revoked (`POST /v1/vcs/:id/revoke`, the bit set on the status
+  list; the next call is refused, as the agent no longer holds the scope), a
+  replacement agent enrolled, and renewing its base visa refused
+  (`POST /v1/vcs/:id/renew` answers `VALIDATION_ERROR`: a base visa is
+  re-issued by its issuer, never renewed). Revoking a whole agent is
+  `POST /v1/agents/:did/revoke`.
 - [`delegation-demo.ts`](./delegation-demo.ts): agent-to-agent delegation. The
   planner starts a hand-off to a research agent, signed with its own key and
   narrowed to one scope; the research agent is accepted for that scope and

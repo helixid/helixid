@@ -7,8 +7,8 @@
 # helix_mcp_middleware's local verifier:
 #   1. the agent's request proof: signed by the key its DID document lists, for
 #      this service (audience), fresh, each nonce once;
-#   2. its Entity Card: the capabilities its credentials attest, and its
-#      revocation entry, read live from HelixID's status list;
+#   2. its Entity Card: the capabilities its base visas attest, each read
+#      live from HelixID's status list;
 #   3. the chain it carries, if another agent handed work to it: every link's
 #      signature and status (live), each link saying who it acts for,
 #      narrowing at each link, and the agent that started it not revoked and
@@ -112,7 +112,7 @@ _REQUIRED_SCOPES: Dict[str, str] = {TOOLS["SEARCH"]: SCOPES["FLIGHTS_READ"], TOO
 
 
 def _helix_status_list_binding() -> Optional[Dict[str, List[str]]]:
-    """HelixID's own status list, bound so a card's revocation entry is read (SPEC-ENTITY-CARD §10.3)."""
+    """HelixID's own status list, bound so the status of a card's base visas is read (SPEC-ENTITY-CARD §10.3)."""
     try:
         issuer = requests.get(f"{env.helix_api_url}/health", timeout=10).json().get("issuerDid")
     except Exception:  # noqa: BLE001

@@ -136,16 +136,15 @@
           <div class="expected">Expected: search succeeds; booking is refused for missing <code>write:orders</code>.</div>
         </div>
         <div class="tab-panel" id="panel-revoked" role="tabpanel" aria-labelledby="tab-revoked" hidden>
-          <p>Select Concierge Agent, revoke it (its identity credential), then
-            ask it to book again. It still signs a
-            request proof, but the service refuses the call: the status lists now
-            mark it revoked.</p>
+          <p>Select Concierge Agent, revoke it (all its base visas, and helixid
+            stops serving its DID document), then ask it to book again. It still
+            signs a request proof, but the service refuses the call.</p>
           <div class="tab-actions">
             <button class="mini" id="scenario-select-concierge" type="button">Select Concierge</button>
             <button class="mini" id="scenario-revoke" type="button">Revoke selected agent</button>
             <button class="mini" type="button" data-fill="Book flight BA249 for Ada Lovelace">Fill booking prompt</button>
           </div>
-          <div class="expected">Expected: retry is refused (<code>STATUS_REVOKED</code>).</div>
+          <div class="expected">Expected: retry is refused.</div>
         </div>
         <div class="tab-panel" id="panel-delegated" role="tabpanel" aria-labelledby="tab-delegated" hidden>
           <p>Create a Planner Agent and a Research Agent, then Planner signs a
@@ -336,7 +335,7 @@
       async function revokeActiveAgent() {
         const persona = activePersona();
         if (!persona) {
-          add('bot', 'Select an agent before revoking a credential.');
+          add('bot', 'Select an agent before revoking it.');
           return;
         }
         scenarioRevoke.disabled = true;
@@ -350,7 +349,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
           status.remove();
-          add('bot', 'Revoked ' + persona.displayName + ': credential ' + data.vcId + '. Try the same booking now; the service should refuse it.');
+          add('bot', 'Revoked ' + persona.displayName + ': ' + (data.revokedBaseVisas || []).length + ' base visa(s). Try the same booking now; the service should refuse it.');
         } catch (e) {
           status.remove();
           add('bot', 'Revocation failed: ' + e.message);

@@ -66,7 +66,7 @@ async function main(): Promise<void> {
   });
   await addPersona(persona);
 
-  log('Helix ID', `Issued credential ${vcId}.`);
+  log('Helix ID', `Issued base visas; the first is ${vcId || 'none'}.`);
   log('Agent', `DID: ${did}`);
   log('Agent', `Attested: ${persona.scopes.join(', ')}; it acts at the service on its own credential, for those scopes.`);
   log('Agent', `Agent DID ${persona.agentDid} — its key is in its own key directory; HelixID only has the public key.`);

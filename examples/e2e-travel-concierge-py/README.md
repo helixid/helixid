@@ -55,7 +55,7 @@ hand-off it carries in use case 4, change.
 |---|---|---|
 | 1 — Full-access agent | Concierge is attested for `read:catalog` + `write:orders` and acts on its own credential (no chain) | Booking succeeds |
 | 2 — Read-only agent | An agent onboarded at runtime (its key generated here) is attested for `read:catalog` only | Search succeeds; booking refused (`INSUFFICIENT_SCOPE`) |
-| 3 — Revoked agent | Concierge's identity credential revoked through the live API | Call refused (`STATUS_REVOKED`) |
+| 3 — Revoked agent | Concierge revoked through the live API (`POST /v1/agents/:did/revoke`) | Call refused |
 | 4 — Delegated agent | Research carries a hand-off Planner signed with its own key allowing `read:catalog`; it acts for Planner | Search through the hand-off succeeds; booking refused (`INSUFFICIENT_SCOPE`) |
 
 Start with use case 1 and **Book flight BA249 for Ada Lovelace**. The MCP server

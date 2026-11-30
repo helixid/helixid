@@ -31,7 +31,7 @@
 //      then its own list re-signed): the next call is refused status_revoked.
 //
 // The other KYA-OS scripts: self-verify.ts (the same checks in-process, step
-// by step), revocation-check.ts (the identity credential revoked and renewed)
+// by step), revocation-check.ts (an agent's base visa revoked; base visas do not renew)
 // and delegation-demo.ts (an agent-to-agent hop).
 //
 // Run: HELIX_ADMIN_API_KEY=... pnpm example:request-proof

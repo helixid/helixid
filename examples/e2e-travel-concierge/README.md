@@ -20,8 +20,9 @@ its booking because it is attested only for search. Same request, different
 agent, different real outcome.
 
 And then you revoke the original Concierge while everything is still running.
-The next booking attempt is refused because the live status list now marks its
-credential revoked — no restart, no config edit, no app-side denylist.
+The next booking attempt is refused because its base visas are revoked and
+helixid no longer serves its DID document — no restart, no config edit, no
+app-side denylist.
 
 Finally, you create two demo agents and the Planner Agent signs, with its own
 key, a **hand-off** giving a Research Agent only `read:catalog`. Carrying it,
@@ -45,7 +46,7 @@ Browser ──{personaId, "book BA249 for Ada"}──▶ Agent (LLM + MCP client
                                                    ▼
                                               MCP server (KYA-OS local verifier)
                                                    │   proof: signature, audience, nonce once
-                                                   │   card: attestations, revocation (live)
+                                                   │   card: base visas, each one's status (live)
                                                    │   hand-off, if any: each link signed and not revoked
                                                    │          (live), saying who it acts for; the agent
                                                    │          that started it not revoked
@@ -60,8 +61,9 @@ Browser ◀── "Booked, BKG-…"  or  "refused: lacks write:orders" ── Ag
   that by default) → it can search *and* book.
 - **Search Agent** (enrolled later, at runtime) is attested for `read:catalog`
   only → it can search, but its bookings are refused.
-- **Revoked Concierge Agent** is the same agent with the same DID, but its
-  identity credential is revoked → its next call is refused.
+- **Revoked Concierge Agent** is the same agent, revoked: its base visas are
+  revoked and helixid no longer serves its DID document → its next call is
+  refused.
 - **Research Agent** carries a hand-off Planner signed with its own key,
   allowing only `read:catalog` → acting for Planner, search works and booking
   is refused.
@@ -148,7 +150,7 @@ with the same MCP server and the same `search_flights` / `book_flight` tools.
 | --- | --- | --- | --- |
 | **1 — Full-access agent** | Concierge is attested for `read:catalog` + `write:orders` and acts on its own credential | Book a flight | Booking succeeds |
 | **2 — Read-only agent** | A runtime-onboarded agent is attested for `read:catalog` only | Search, then book | Search succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
-| **3 — Revoked agent** | Concierge's identity credential is revoked through the live API | Retry booking | Refused (`STATUS_REVOKED`) |
+| **3 — Revoked agent** | Concierge is revoked through the live API (`POST /v1/agents/:did/revoke`) | Retry booking | Refused |
 | **4 — Delegated agent** | Research carries a hand-off Planner signed allowing `read:catalog` | Search, then book | Search through the hand-off succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
 
 ### 1) Happy path — Concierge books
@@ -193,16 +195,18 @@ With **Concierge Agent** selected, first run the happy-path booking so you have 
 known-good baseline. Then open **Use case 3 — Revoked agent** in the web UI and
 click **Revoke selected agent**.
 
-The agent service revokes, through the live admin API, the Concierge's identity
-credential (`POST /v1/vcs/:vcId/revoke`: the revocation entry on its card). The
-browser never sees a credential, a key or the admin key.
+The agent service revokes the Concierge through the live admin API
+(`POST /v1/agents/:did/revoke`): all its base visas and the links it issued are
+revoked, and helixid stops serving its DID document and card. The browser never
+sees a credential, a key or the admin key.
 
 Now ask Concierge to book again:
 
 > **Book flight BA249 for Ada Lovelace**
 
-The Concierge still signs a fresh request proof, but the service reads the
-revoked bit from the live status list and refuses the call (`STATUS_REVOKED`).
+The Concierge still signs a fresh request proof with its own key, but the
+service refuses the call: its DID document is gone and its base visas read
+revoked on the live status list.
 
 ### 4) Delegate read access to another agent
 

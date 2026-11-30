@@ -52,7 +52,7 @@ class Verdict:
 
 
 def _helix_status_list_binding(helix_api_url: str) -> Optional[Dict[str, List[str]]]:
-    """The Helix issuer keeps its own list: what a service binds so an agent card's revocation entry is read (SPEC-ENTITY-CARD §10.3)."""
+    """The Helix issuer keeps its own list: what a service binds so the status of an agent card's base visas is read (SPEC-ENTITY-CARD §10.3)."""
     try:
         issuer = requests.get(f"{helix_api_url}/health", timeout=10).json().get("issuerDid")
     except Exception:  # noqa: BLE001

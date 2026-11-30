@@ -20,6 +20,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import List
+from urllib.parse import quote
 
 from flask import Flask, jsonify, request
 
@@ -151,7 +152,7 @@ def onboard_agent():
             EnrollInput(id=resolved_persona_id, display_name=resolved_display_name, scopes=[], bootstrap_token=bootstrap_token)
         )
         add_persona(result.persona)
-        print(f'[Agent] Onboarded persona "{result.persona.id}" ({", ".join(result.persona.scopes)}) DID {result.did}, VC {result.vc_id}.')
+        print(f'[Agent] Onboarded persona "{result.persona.id}" ({", ".join(result.persona.scopes)}) DID {result.did}, first base visa {result.vc_id or "none"}.')
         return jsonify({"persona": result.persona.to_public()}), 201
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "onboard failed")
@@ -175,9 +176,11 @@ def call_tool():
 
 
 # ── Demo admin action: revoke the selected agent ───────────────────────────
-# Its identity credential (the revocation entry on its Entity Card). A hand-off
-# it started stops working too: the service refuses a chain whose starting
-# agent is revoked.
+# POST /v1/agents/:did/revoke (admin key): helixid revokes all the agent's
+# base visas and the links it issued, and stops serving its DID document and
+# card (410). The service reads the status lists live on the next call. A
+# hand-off the agent started stops working too: the service refuses a chain
+# whose starting agent is revoked.
 @app.post("/revoke-agent")
 def revoke_agent():
     body = request.get_json(silent=True) or {}
@@ -187,14 +190,21 @@ def revoke_agent():
     persona = get_persona(persona_id)
     if not persona:
         return jsonify({"error": f"Unknown persona: {persona_id}"}), 404
-    if not persona.vc_id:
-        return jsonify({"error": f'Persona "{persona_id}" has no credential to revoke'}), 409
     try:
-        result = admin("POST", f"/v1/vcs/{persona.vc_id}/revoke") or {}
-        revoked_at = result.get("revokedAt") or _now_iso()
+        result = admin("POST", f"/v1/agents/{quote(persona.agent_did, safe='')}/revoke") or {}
+        revoked_at = _now_iso()
+        revoked_base_visas = result.get("revokedAttestations") or []
+        revoked_links = result.get("revokedLinks") or []
         updated = update_persona(persona.id, revoked_at=revoked_at)
-        print(f'[Agent] Revoked persona "{persona.id}": credential {persona.vc_id}.')
-        return jsonify({"persona": updated.to_public(), "vcId": persona.vc_id, "revoked": True, "revokedAt": revoked_at})
+        print(f'[Agent] Revoked persona "{persona.id}" {persona.agent_did}: {len(revoked_base_visas)} base visa(s), {len(revoked_links)} link(s).')
+        return jsonify({
+            "persona": updated.to_public(),
+            "revoked": True,
+            "revokedAt": revoked_at,
+            "revokedBaseVisas": revoked_base_visas,
+            "revokedLinks": revoked_links,
+            "didDeactivated": bool(result.get("didDeactivated")),
+        })
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "revoke failed")
 
@@ -216,7 +226,7 @@ def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[
             revoked_at=None,
         )
     add_persona(result.persona)
-    print(f'[Agent] Created delegation demo persona "{result.persona.id}" DID {result.did}, VC {result.vc_id}.')
+    print(f'[Agent] Created delegation demo persona "{result.persona.id}" DID {result.did}, first base visa {result.vc_id or "none"}.')
     return result.persona
 
 

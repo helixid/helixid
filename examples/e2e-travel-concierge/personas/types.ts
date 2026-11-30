@@ -12,7 +12,10 @@ export interface Persona {
   scopes: string[];
   /** The agent's DID; its key is in its key directory, never sent anywhere. */
   agentDid: string;
-  /** Its identity credential: revoking it revokes the agent (its card's revocation entry). */
+  /**
+   * Its first base visa (the vcId `helix init` answers); empty for an agent attested for nothing.
+   * Revoking the agent is POST /v1/agents/:did/revoke, which revokes all its base visas.
+   */
   vcId: string;
   revokedAt?: string;
 }
