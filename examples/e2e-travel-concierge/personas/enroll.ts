@@ -21,6 +21,8 @@ export interface EnrollInput {
   scopes: string[];
   /** A Console-generated enrollment token; without one the admin creates the agent. */
   bootstrapToken?: string;
+  /** How many links below it this agent may hand work on (0 to 5); written into each base visa. Default 0. */
+  maxDelegationDepth?: number;
 }
 
 export interface EnrollResult {
@@ -32,7 +34,14 @@ export interface EnrollResult {
 export async function enrollPersona(input: EnrollInput): Promise<EnrollResult> {
   const token =
     input.bootstrapToken ??
-    (await admin<{ enrollmentToken?: string }>('POST', '/v1/agents', { name: input.displayName, scopes: input.scopes, keyCustody: 'self' })).enrollmentToken;
+    (
+      await admin<{ enrollmentToken?: string }>('POST', '/v1/agents', {
+        name: input.displayName,
+        scopes: input.scopes,
+        keyCustody: 'self',
+        ...(input.maxDelegationDepth === undefined ? {} : { maxDelegationDepth: input.maxDelegationDepth }),
+      })
+    ).enrollmentToken;
   if (!token) throw new Error('POST /v1/agents answered without an enrollment token');
 
   const init = await helixInit({ apiUrl: env.helixApiUrl, enrollmentToken: token, outDir: keyDirFor(input.id) });

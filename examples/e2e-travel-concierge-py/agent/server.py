@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Optional
 from urllib.parse import quote
 
 from flask import Flask, jsonify, request
@@ -210,13 +210,13 @@ def revoke_agent():
 
 
 # ── Use case 4: two agents, and a narrowed hand-off between them ───────────
-def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[str]) -> Persona:
+def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[str], max_delegation_depth: Optional[int] = None) -> Persona:
     existing = get_persona(persona_id)
     # A fresh run starts from the persona's own state: no hand-off received.
     drop_hand_off(persona_id)
     if existing is not None and not existing.revoked_at:
         return existing
-    result = enroll_persona(EnrollInput(id=persona_id, display_name=display_name, scopes=scopes))
+    result = enroll_persona(EnrollInput(id=persona_id, display_name=display_name, scopes=scopes, max_delegation_depth=max_delegation_depth))
     if existing is not None:
         return update_persona(
             existing.id,
@@ -233,7 +233,8 @@ def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[
 @app.post("/delegation-demo-agents")
 def delegation_demo_agents():
     try:
-        source = _ensure_delegation_persona(DELEGATION_SOURCE_ID, "Planner Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]])
+        # The planner hands work on, so it may have one link below it; the research agent keeps the default 0.
+        source = _ensure_delegation_persona(DELEGATION_SOURCE_ID, "Planner Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]], max_delegation_depth=1)
         target = _ensure_delegation_persona(DELEGATION_TARGET_ID, "Research Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]])
         return jsonify({"source": source.to_public(), "target": target.to_public()}), 201
     except Exception as error:  # noqa: BLE001

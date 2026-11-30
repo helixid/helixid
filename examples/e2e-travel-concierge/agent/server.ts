@@ -212,7 +212,7 @@ app.post('/revoke-agent', async (req, res) => {
 });
 
 // ── Use case 4: two agents, and a narrowed hand-off between them ───────────
-async function ensureDelegationPersona(input: { id: string; displayName: string; scopes: string[] }): Promise<Persona> {
+async function ensureDelegationPersona(input: { id: string; displayName: string; scopes: string[]; maxDelegationDepth?: number }): Promise<Persona> {
   const existing = getPersona(input.id);
   // A fresh run starts from the persona's own state: no hand-off received.
   dropHandOff(input.id);
@@ -234,6 +234,8 @@ app.post('/delegation-demo-agents', async (_req, res) => {
       id: DELEGATION_SOURCE_ID,
       displayName: 'Planner Agent',
       scopes: [SCOPES.FLIGHTS_READ, SCOPES.FLIGHTS_BOOK],
+      // The planner hands work on, so it may have one link below it; the research agent keeps the default 0.
+      maxDelegationDepth: 1,
     });
     const target = await ensureDelegationPersona({
       id: DELEGATION_TARGET_ID,

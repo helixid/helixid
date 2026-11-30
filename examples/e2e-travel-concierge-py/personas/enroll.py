@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from config import env, key_dir_for
 from helix_sdk.custody import helix_init
@@ -28,6 +28,8 @@ class EnrollInput:
     display_name: str
     scopes: List[str]
     bootstrap_token: Optional[str] = None
+    # How many links below it this agent may hand work on (0 to 5); written into each base visa. Default 0.
+    max_delegation_depth: Optional[int] = None
 
 
 @dataclass
@@ -38,7 +40,10 @@ class EnrollResult:
 
 
 def enroll_persona(input: EnrollInput) -> EnrollResult:
-    token = input.bootstrap_token or admin("POST", "/v1/agents", {"name": input.display_name, "scopes": input.scopes, "keyCustody": "self"}).get("enrollmentToken")
+    body: Dict[str, Any] = {"name": input.display_name, "scopes": input.scopes, "keyCustody": "self"}
+    if input.max_delegation_depth is not None:
+        body["maxDelegationDepth"] = input.max_delegation_depth
+    token = input.bootstrap_token or admin("POST", "/v1/agents", body).get("enrollmentToken")
     if not token:
         raise RuntimeError("POST /v1/agents answered without an enrollment token")
     init = helix_init(env.helix_api_url, token, key_dir_for(input.id))
