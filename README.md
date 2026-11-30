@@ -187,11 +187,13 @@ const client = new HelixClient('http://localhost:3000', {
   adminApiKey: 'dev-admin-key-change-in-production', // matches docker-compose.local.yml
 })
 
-// Mint a one-use enrollment token (open endpoint, no auth needed)
+// Mint a one-use enrollment token (open endpoint, no auth needed).
+// maxDelegationDepth (0 to 5, default 0) is how many times the agent may pass
+// its authority on; every base visa it gets carries it.
 const tokenRes = await fetch('http://localhost:3000/v1/enrollment-tokens', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ agentName: 'demo-agent', requestedScopes: ['read:orders'] }),
+  body: JSON.stringify({ agentName: 'demo-agent', requestedScopes: ['read:orders'], maxDelegationDepth: 1 }),
 })
 const { token } = await tokenRes.json()
 

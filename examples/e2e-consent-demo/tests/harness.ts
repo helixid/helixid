@@ -8,13 +8,12 @@ import type { Server } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { helixInit, kyaos } from '@helixid/sdk-js';
+import { EnvSigner, helixInit, kyaos } from '@helixid/sdk-js';
 import { AGENT_PRIVILEGE_SCOPES, AIRLINE, DEMO_SERVICE_USER, HOTEL, type SpDefinition } from '../helixid-config/index.js';
 import { createSpApp, type SpApp } from '../sp-shared/app.js';
 import { createAuditEmitter } from '../sp-shared/audit.js';
 import { enrollSpService } from '../sp-shared/identity.js';
 import { createGate } from '../sp-shared/kyaos-gate.js';
-import { ConsentStore } from '../agent/consentStore.js';
 import type { CallSpToolOptions } from '../agent/consentAwareCall.js';
 import { startLiveApi } from '../../../tests/utils/liveApi.js';
 
@@ -35,7 +34,10 @@ export interface Harness {
   hotel: RunningSp;
   agentDid: string;
   signer: kyaos.Signer;
-  consents: ConsentStore;
+  /** The grants the agent holds, in memory. */
+  grants: kyaos.consent.ConsentGrants;
+  /** The grant held for the demo user at `sp`. */
+  grantAt(sp: RunningSp): kyaos.consent.ConsentHop | undefined;
   /** The options callSpTool/completeConsent take for `sp`, minus the tool. */
   callOptions(sp: RunningSp, toolName: string, args?: Record<string, unknown>): CallSpToolOptions;
   /** Plays the user on Helix's consent page: opens it (page cookie, form token) and presses Allow or Decline. */
@@ -54,7 +56,6 @@ async function startSp(workDir: string, definition: SpDefinition, port: number, 
     displayName: definition.displayName,
     catalog: definition.scopeCatalog.map((entry) => entry.scope),
     windowSeconds: 30 * 24 * 3600,
-    hopLifetimeSeconds: 3600,
     allowLoopbackHttp: true,
   });
   const audit: Array<Record<string, unknown>> = [];
@@ -81,9 +82,10 @@ async function onboardAgent(workDir: string, helixApiUrl: string, adminApiKey: s
   const outDir = join(workDir, 'agent');
   const init = await helixInit({ apiUrl: helixApiUrl, enrollmentToken: created.enrollmentToken, outDir });
   const keyEnv = Object.fromEntries(
-    (await readFile(init.files.signingKey, 'utf8')).split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+    (await readFile(init.files.signingKey, 'utf8')).split('\n').filter((line) => line.includes('=') && !line.startsWith('#')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
   );
-  return { did: init.did, signer: new kyaos.EnvSigner({ did: init.did, kid: init.kid.split('#').pop()!, envVar: init.envVar, env: keyEnv }) };
+  // HELIX_AGENT_DID and HELIX_SIGNING_KEY; the key id is read from the agent's DID document.
+  return { did: init.did, signer: await EnvSigner.fromEnv({ env: keyEnv, resolveDid }) };
 }
 
 async function decide(authorizationUrl: string, decision: 'approve' | 'deny'): Promise<void> {
@@ -103,7 +105,7 @@ export async function startHarness(airlinePort: number, hotelPort: number): Prom
   const airline = await startSp(workDir, AIRLINE, airlinePort, api.baseUrl, api.adminApiKey);
   const hotel = await startSp(workDir, HOTEL, hotelPort, api.baseUrl, api.adminApiKey);
   const agent = await onboardAgent(workDir, api.baseUrl, api.adminApiKey);
-  const consents = new ConsentStore(join(workDir, 'consents.json'));
+  const grants = new kyaos.consent.ConsentGrants();
   return {
     workDir,
     helixApiUrl: api.baseUrl,
@@ -111,11 +113,11 @@ export async function startHarness(airlinePort: number, hotelPort: number): Prom
     hotel,
     agentDid: agent.did,
     signer: agent.signer,
-    consents,
+    grants,
+    grantAt: (sp) => grants.get({ serviceDid: sp.serviceDid, user: DEMO_SERVICE_USER }),
     callOptions: (sp, toolName, args) => ({
       signer: agent.signer,
-      agentDid: agent.did,
-      consents,
+      grants,
       serviceUserId: DEMO_SERVICE_USER,
       spMcpUrl: sp.mcpUrl,
       serviceDid: sp.serviceDid,

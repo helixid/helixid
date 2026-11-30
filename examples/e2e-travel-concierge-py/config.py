@@ -22,7 +22,7 @@ PROTECTED_TOOL = TOOLS["BOOK"]
 
 # The Service Provider the MCP server plays: enrolled once on HelixID (self
 # custody; its key on the shared volume). Request proofs name its DID as the
-# audience and hops name it as the target.
+# audience and links name it as the target.
 SERVICE_NAME = "Helix Air (travel concierge)"
 
 INITIAL_PERSONA = {

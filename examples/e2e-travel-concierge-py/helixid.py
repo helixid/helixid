@@ -1,6 +1,6 @@
 # The two kinds of call this example makes to HelixID, Python port of
 # ../e2e-travel-concierge/helixid.ts: admin calls (the organization's operator
-# credential: create agents and the service, issue root hops, revoke) and
+# credential: create agents and the service, revoke) and
 # fetching the did:web documents, cards and status lists HelixID serves.
 
 from __future__ import annotations

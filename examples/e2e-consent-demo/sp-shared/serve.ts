@@ -18,7 +18,6 @@ export async function serveSp(definition: SpDefinition): Promise<void> {
     displayName: definition.displayName,
     catalog: definition.scopeCatalog.map((entry) => entry.scope),
     windowSeconds: env.consentWindowSeconds,
-    hopLifetimeSeconds: env.consentHopLifetimeSeconds,
     allowLoopbackHttp,
   });
   const { app } = createSpApp({

@@ -9,8 +9,10 @@
 A real LLM agent enrolls with HelixID with its **own key** (self custody: the key
 is generated here, HelixID only sees the public key), calls a **real MCP
 server**, and a protected tool runs only after the server verifies, in-process,
-the **request proof** the agent signed and the **delegation chain** it carries
-(KYA-OS) — every enrollment and issuance landing in Console's audit view.
+the **request proof** the agent signed (KYA-OS). Each agent acts on its own
+credential, the scopes its card attests; a chain appears only when one agent
+hands work to another. Every enrollment and issuance lands in Console's audit
+view.
 
 Then it goes one step further: you enroll a **second agent at runtime** (no
 restart, no config edit), switch to it in the UI, and watch the service **refuse**
@@ -18,18 +20,18 @@ its booking because it is attested only for search. Same request, different
 agent, different real outcome.
 
 And then you revoke the original Concierge while everything is still running.
-The next booking attempt is refused because the live status lists now mark its
-credential and its chain revoked — no restart, no config edit, no app-side
-denylist.
+The next booking attempt is refused because its base visas are revoked and
+helixid no longer serves its DID document — no restart, no config edit, no
+app-side denylist.
 
-Finally, you create two demo agents and the full-access Planner Agent signs a hop
-delegating only `read:catalog` to a Research Agent that has no authority of its
-own. Research can search only after it receives the hop, and still cannot book
-because the hop does not allow `write:orders`.
+Finally, you create two demo agents and the Planner Agent signs, with its own
+key, a **hand-off** giving a Research Agent only `read:catalog`. Carrying it,
+Research acts for Planner: it can search, and it cannot book, because the
+hand-off does not allow `write:orders`.
 
 There are no mocks in the HelixID trust and enforcement path. Flight inventory
 and booking responses are intentionally synthetic, but if a proof is missing or
-invalid, the agent or its chain is revoked, or the chain lacks the right scope,
+invalid, the agent or a hand-off it carries is revoked, or the right scope is missing,
 the action does not happen — and you can prove it.
 
 ---
@@ -40,29 +42,31 @@ the action does not happen — and you can prove it.
 Browser ──{personaId, "book BA249 for Ada"}──▶ Agent (LLM + MCP client)
                                                    │  1. LLM picks book_flight
                                                    │  2. the selected persona signs a request proof
-                                                   │     with its own key; the call carries its chain
+                                                   │     with its own key (plus a hand-off it carries, if any)
                                                    ▼
                                               MCP server (KYA-OS local verifier)
                                                    │   proof: signature, audience, nonce once
-                                                   │   card: attestations, revocation (live)
-                                                   │   chain: each hop signed and not revoked (live),
-                                                   │          rooted in the agent's responsible party
-                                                   │   scope: attestations ∩ chain ∩ catalog
+                                                   │   card: base visas, each one's status (live)
+                                                   │   hand-off, if any: each link signed and not revoked
+                                                   │          (live), saying who it acts for; the agent
+                                                   │          that started it not revoked
+                                                   │   scope: attestations (∩ hand-off) ∩ catalog
                                                    │   tool runs  ── only if all of it holds
                                                    ▼
 Browser ◀── "Booked, BKG-…"  or  "refused: lacks write:orders" ── Agent (LLM speaks the real result)
 ```
 
 - **Concierge Agent** (seeded at startup) is attested for `read:catalog` +
-  `write:orders`, and its responsible party issued the root hop of its chain at
-  the service with both → it can search *and* book.
+  `write:orders` and acts on its own credential (no chain; the service allows
+  that by default) → it can search *and* book.
 - **Search Agent** (enrolled later, at runtime) is attested for `read:catalog`
   only → it can search, but its bookings are refused.
-- **Revoked Concierge Agent** is the same agent with the same DID, but its
-  identity credential and its root hop are revoked → its next call is refused.
-- **Delegated Research Agent** is attested for both scopes but has no authority
-  of its own, then carries the chain root → Planner → Research with a hop
-  Planner signed allowing only `read:catalog` → search works, booking is refused.
+- **Revoked Concierge Agent** is the same agent, revoked: its base visas are
+  revoked and helixid no longer serves its DID document → its next call is
+  refused.
+- **Research Agent** carries a hand-off Planner signed with its own key,
+  allowing only `read:catalog` → acting for Planner, search works and booking
+  is refused.
 
 ## Prerequisites
 
@@ -144,10 +148,10 @@ with the same MCP server and the same `search_flights` / `book_flight` tools.
 
 | Use case | Persona state | What to try | Expected result |
 | --- | --- | --- | --- |
-| **1 — Full-access agent** | Concierge is attested for `read:catalog` + `write:orders`; its chain allows both | Book a flight | Booking succeeds |
+| **1 — Full-access agent** | Concierge is attested for `read:catalog` + `write:orders` and acts on its own credential | Book a flight | Booking succeeds |
 | **2 — Read-only agent** | A runtime-onboarded agent is attested for `read:catalog` only | Search, then book | Search succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
-| **3 — Revoked agent** | Concierge's identity credential and root hop are revoked through the live API | Retry booking | Refused (`STATUS_REVOKED`) |
-| **4 — Delegated agent** | Research has no authority of its own, then carries a hop Planner signed allowing `read:catalog` | Search, then book | Delegated search succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
+| **3 — Revoked agent** | Concierge is revoked through the live API (`POST /v1/agents/:did/revoke`) | Retry booking | Refused |
+| **4 — Delegated agent** | Research carries a hand-off Planner signed allowing `read:catalog` | Search, then book | Search through the hand-off succeeds; booking is refused (`INSUFFICIENT_SCOPE`) |
 
 ### 1) Happy path — Concierge books
 
@@ -158,7 +162,8 @@ or click **Fill booking prompt**:
 
 You get a confirmation with a booking id. The MCP server log shows `GRANTED
 book_flight` with the agent's DID and effective scopes; Console → Audit shows the
-agent's creation, enrollment and the root hop its responsible party issued.
+agent's creation and enrollment. There is no chain to issue: the agent acts on
+its own credential.
 
 ### 2) Onboard a second agent at runtime, then watch it get refused
 
@@ -169,8 +174,8 @@ Back in the Travel Concierge web chat, open **Use case 2 — Read-only agent** a
 click **Open onboarding**. Paste that token, give it a display name such as
 `Search Agent`, and submit. The agent service runs `helix init` with the token:
 it generates the agent's key, proves it to HelixID (only the public key is sent)
-and writes the key to the agent's own directory on the shared volume. Its
-responsible party then roots its chain at the service with what its card attests.
+and writes the key to the agent's own directory on the shared volume. It then
+acts at the service on its own credential: what its card attests.
 
 The UI refreshes `/personas`, so **Search Agent** appears in the dropdown within
 a few seconds — no restart. Select it and try:
@@ -182,7 +187,7 @@ a few seconds — no restart. Select it and try:
 
 Switch back to **Concierge Agent** and the same booking succeeds. That difference
 is produced by the service's verifier, not by UI filtering — the booking tool is
-offered to both agents; only their cards and chains decide.
+offered to both agents; only their cards decide.
 
 ### 3) Revoke Concierge, then retry the same booking
 
@@ -190,50 +195,52 @@ With **Concierge Agent** selected, first run the happy-path booking so you have 
 known-good baseline. Then open **Use case 3 — Revoked agent** in the web UI and
 click **Revoke selected agent**.
 
-The agent service revokes, through the live admin API, the Concierge's identity
-credential (`POST /v1/vcs/:vcId/revoke`: the revocation entry on its card) and
-the root hop of its chain (`DELETE /v1/grants/:id`, which takes every hop below
-it). The browser never sees a credential, a key or the admin key.
+The agent service revokes the Concierge through the live admin API
+(`POST /v1/agents/:did/revoke`): all its base visas and the links it issued are
+revoked, and helixid stops serving its DID document and card. The browser never
+sees a credential, a key or the admin key.
 
 Now ask Concierge to book again:
 
 > **Book flight BA249 for Ada Lovelace**
 
-The Concierge still signs a fresh request proof, but the service reads the
-revoked bits from the live status lists and refuses the call (`STATUS_REVOKED`).
+The Concierge still signs a fresh request proof with its own key, but the
+service refuses the call: its DID document is gone and its base visas read
+revoked on the live status list.
 
 ### 4) Delegate read access to another agent
 
 Open **Use case 4 — Delegated agent** in the web UI.
 
-Click **Create demo agents**. The agent service enrolls:
+Click **Create demo agents**. The agent service enrolls **Planner Agent** and
+**Research Agent**, both attested for `read:catalog` + `write:orders`.
 
-- **Planner Agent**, attested for `read:catalog` + `write:orders`, with the root
-  hop of its chain at the service allowing both.
-- **Research Agent**, attested for both too, but with no authority of its own: no
-  chain. It cannot search or book.
-
-Click **Delegate read access**. Planner signs, with its own key, a hop to
-Research under its chain allowing only `read:catalog` (valid for an hour), with
-an entry on its own status list; as a self-custody issuer it signs that list
-itself, and HelixID hosts it. Research now carries the chain root → Planner →
-Research. The browser receives only safe persona metadata.
+Click **Delegate read access**. Planner starts a hand-off in its SDK
+(`kyaos.handOff`): it takes an entry on its own status list with a request it
+signs, signs the link to Research allowing only `read:catalog` (valid for an
+hour) with its own key, signs its own list (HelixID hosts it but holds no key
+for it), and hands HelixID a copy of the link. Research carries that link in
+memory in the agent service; nothing is written to a file. The browser
+receives only safe persona metadata.
 
 With **Research Agent** selected, try:
 
-> **Search flights from Mumbai to London** → succeeds through the delegated hop.
+> **Search flights from Mumbai to London** → succeeds through the hand-off.
 >
-> **Book flight BA249 for Ada Lovelace** → refused because the hop does not allow
-> `write:orders`.
+> **Book flight BA249 for Ada Lovelace** → refused because the hand-off does not
+> allow `write:orders`.
 
-This proves delegation cannot exceed the delegator: a hop may allow what its
-parent allows or less, never more, and the verifier checks that at every link.
-Research's effective scopes are its attestations ∩ the hop: `read:catalog`.
+A call that carries a hand-off is judged by it: Research acts for Planner, and
+gets what the link allows, within its own card and within what Planner holds.
+A hand-off of a scope Planner does not hold is refused at the service
+(`STARTING_AGENT_UNAUTHORIZED`), and the agent service refuses to ask for one
+(`SCOPE_ESCALATION_DENIED`). On its own credential, with no hand-off, Research
+would be judged by its own card alone.
 
 ### Prove the enforcement is real (no LLM in the loop)
 
-Call a tool as a persona, without the LLM (the agent signs the proof and carries
-the chain exactly as `/chat` would):
+Call a tool as a persona, without the LLM (the agent signs the proof exactly as
+`/chat` would):
 
 ```sh
 curl -s localhost:4000/call-tool -H 'content-type: application/json' \
@@ -268,7 +275,7 @@ docker compose down -v      # wipes HelixID SQLite state, the persona manifest a
 | `AZURE_OPENAI_DEPLOYMENT` | agent | — | `azure` only — chat deployment name (used as the model) |
 | `AZURE_OPENAI_API_VERSION` | agent | `2024-10-21` | `azure` only |
 | `HELIX_ADMIN_API_KEY` | setup, console | `dev-admin-key-change-in-production` | Demo admin key for Console/API admin surfaces |
-| `HELIX_ADMIN_API_KEY` | setup, agent | `dev-admin-key-change-in-production` | The organization's operator credential: creates agents, issues root hops, revokes — see below |
+| `HELIX_ADMIN_API_KEY` | setup, agent | `dev-admin-key-change-in-production` | The organization's operator credential: creates agents, revokes — see below |
 
 For Azure OpenAI, set `LLM_PROVIDER=azure`, put the resource key in `LLM_API_KEY`,
 and set `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_DEPLOYMENT` (a deployment of a
@@ -281,27 +288,30 @@ they're dev values and clearly marked.
 ## Personas, key custody, and the browser boundary
 
 - A **persona** is a selectable onboarded-agent context: its own DID, its own
-  key, the scopes its card attests, and the delegation chain it carries at the
-  service. The active persona is the agent that signs the next tool call.
+  key and the scopes its card attests. The active persona is the agent that
+  signs the next tool call.
 - **Each agent holds its own key** (self custody; helixid has no custodial
   agents). `helix init` generates it in this app and writes it, with the DID
   document and card, to the persona's own directory on the shared volume;
   HelixID only ever receives the public key. The persona signs its request proofs
-  and the hops it delegates with it, and, as an issuer of hops, its own status
-  list.
-- **Authority is a chain, not a credential.** An agent's own authority is the
-  root hop its responsible party (the party its card names) issues at the
-  service; a delegation is a hop the delegator signs under the chain it holds.
-  The verifier grants the agent's attestations ∩ every hop ∩ the service's
-  catalog.
+  and the hand-offs it starts with it, and its own status list, which holds the
+  revocation entries of the links it signs. The two variables an agent needs are
+  in that file: `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`; `EnvSigner.fromEnv`
+  finds the key's id in the agent's DID document.
+- **An agent acts on its own credential.** With no chain, the service grants
+  what the agent's card attests, within its catalog. A **hand-off** is a chain
+  one agent signs for another (`kyaos.handOff`); the receiving agent carries it
+  and acts for the starting agent, and the verifier grants its attestations ∩
+  every link ∩ what the starting agent holds ∩ the catalog. HelixID signs no
+  link: it keeps a copy of each one.
 - The **admin key** is the organization's operator credential here: it creates
-  agents and the service, issues the root hops and revokes. It never signs as an
-  agent.
+  agents and the service, and revokes. It never signs as an agent.
 - The persona registry is app-local convenience state for this demo: it lets the
-  Travel Concierge UI list and select agents, and records each persona's chain.
-  The Console/HelixID database is the source of truth for agents, their
-  credentials and attestations, the hops HelixID issued, status lists,
-  revocation and audit events. In a real deployment, the agent app and the
+  Travel Concierge UI list and select agents. It holds no credential: a
+  hand-off lives in the agent service's memory, and is made again after a
+  restart. The Console/HelixID database is the source of truth for agents, their
+  credentials and attestations, the copies of links, status lists, revocation
+  and audit events. In a real deployment, the agent app and the
   organization Console would be hosted separately and would not share a database.
 - The **browser never handles key or credential material**: chat only sends
   `{ personaId, message, conversationId }` and receives `{ reply }`. During
@@ -318,15 +328,16 @@ helixid.ts                admin calls to HelixID, and fetching its did:web docum
 service/identity.ts       the MCP service: enrolled once (self custody), its key on the shared volume
 personas/                 the runtime persona model
   store.ts                manifest-backed registry (list / get / add), on the shared volume
-  enroll.ts               shared onboarding (helix init + the root hop its responsible party issues)
-  keys.ts                 the persona's own key: signer, the hops it delegates, its status list
+  enroll.ts               shared onboarding (helix init)
+  keys.ts                 the persona's own key: its signer and its own status list
+  handOffs.ts             the hand-offs agents received, in memory only
 helixid-setup/seed.ts     run-once: enroll the service and the Concierge persona → exit 0
 mcp-server/server.ts      MCP server; search_flights + book_flight, each guarded by the KYA-OS local verifier
 agent/
   server.ts               GET /personas, POST /chat, /call-tool, onboarding, revocation, delegation demo routes
   chat/providers/         anthropic (default) | openai | azure adapter (v1 SPEC §5.7 pattern)
   chat/runChatTurn.ts     LLM tool-loop; runs every tool call as the selected persona
-  tools/protectedCall.ts  the only place a request proof is signed (per-persona key and chain)
+  tools/protectedCall.ts  the only place a request proof is signed (per-persona key, and its hand-off if any)
 web/                      static chat UI (nginx): persona selector + reverse-proxy to the agent
 docker/                   Dockerfiles + the Console nginx override
 ```
@@ -337,15 +348,16 @@ docker/                   Dockerfiles + the Console nginx override
   MCP server verifies in-process (no call to HelixID per request beyond the
   public DID documents, cards and status lists); its log records every GRANTED
   and DENIED decision with the reason code. Console shows the agents' creation,
-  enrollment, issuance, root hops and revocations.
-- **A delegated hop is on its delegator's own status list.** Planner signs its
-  list itself (self custody), and HelixID serves nothing for it until the current
-  bits are signed — a stale or unsigned list reads as revoked, never as "clear".
-  The agent service re-signs Planner's list before each call that carries one of
-  its hops; a list lapses after the API's `STATUS_LIST_TTL_SECONDS`.
-- **Revoking an agent revokes its chain too.** The guided revocation revokes the
-  Concierge's identity credential and the root hop of its chain; revoking a root
-  takes every hop below it.
+  enrollment, issuance and revocations.
+- **A hand-off's link is on its starting agent's own status list.** Planner signs
+  its list itself (self custody), and HelixID serves nothing for it until the
+  current bits are signed — a stale or unsigned list reads as revoked, never as
+  "clear". The agent service re-signs Planner's list before each call that
+  carries its link; a list lapses after the API's `STATUS_LIST_TTL_SECONDS`.
+- **Revoking an agent stops its hand-offs too.** The service refuses a chain
+  whose starting agent is revoked, so revoking Planner ends what it handed on.
+- **A hand-off lives in memory.** Restarting the agent service forgets it; click
+  **Delegate read access** again.
 - **Guided revocation is intentionally destructive for that demo run.** Once you
   revoke Concierge, it keeps failing until you reset the demo state with
   `docker compose down -v` and start again.

@@ -59,14 +59,17 @@ describe.skipIf(process.env['LIVE_DID_METHOD'] !== 'web')('User consent (L3-H) l
     const approve = await fetch(`${api.baseUrl}/consent/${request.body.id}/approve`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
-      body: new URLSearchParams({ pageToken: field('pageToken'), grantDigest: field('grantDigest') }).toString(),
+      // The user picks how long the grant lasts and ticks the scopes it covers.
+      body: new URLSearchParams({ pageToken: field('pageToken'), grantDigest: field('grantDigest'), duration: '1h', scope: 'read:orders' }).toString(),
     });
-    expect(approve.status).toBe(200);
+    expect(approve.status, await approve.clone().text()).toBe(200);
 
     const result = (await json(`/v1/consent/requests/${request.body.id}`, {})).body as { status: string; consentId: string; hop: Record<string, any> };
     expect(result.status).toBe('approved');
     expect(result.hop.issuer).toMatch(/^did:key:z6Mk/);
     expect(await verifyDelegationHop(result.hop, (async (did: string) => didKeyDocument(did)) as unknown as DidResolver)).toMatchObject({ ok: true, invoker: agent.did });
+    // One grant, valid for as long as the user chose (an hour).
+    expect(Math.abs(Date.parse(result.hop.validUntil) - (Date.now() + 3_600_000))).toBeLessThan(60_000);
 
     const withdrawn = await signed('/v1/consent/withdrawals', await signRequest({ consentId: result.consentId }, service, CONSENT_WITHDRAWAL_TYP, `${api.baseUrl}/v1/consent/withdrawals`));
     expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(200);

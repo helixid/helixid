@@ -1,36 +1,22 @@
 // A "persona" is a selectable onboarded-agent context: its own DID, its own
-// key (self custody, in its key directory on the shared volume), the scopes
-// its card attests, and the delegation chain it carries at the service.
-// Switching personas in the UI switches which agent signs the next tool call.
-
-/** A KYA-OS DelegationCredential hop, as HelixID or a delegating agent signed it. */
-export type Hop = Record<string, unknown> & {
-  id: string;
-  issuer: string;
-  validUntil: string;
-  credentialSubject: { invoker?: string; invocationTarget?: string; allowedAction?: string[] };
-};
+// key (self custody, in its key directory on the shared volume) and the
+// scopes its card attests. Switching personas in the UI switches which agent
+// signs the next tool call. A hand-off another agent signed for it is held in
+// this process's memory (personas/handOffs.ts), never in the manifest.
+import { handOffTo } from './handOffs.js';
 
 export interface Persona {
   id: string;
   displayName: string;
-  /** What its Entity Card attests (its capability attestations). Authority never exceeds them. */
+  /** What its Entity Card attests (its capability attestations). What it may do never exceeds them. */
   scopes: string[];
   /** The agent's DID; its key is in its key directory, never sent anywhere. */
   agentDid: string;
-  /** Its identity credential: revoking it revokes the agent (its card's revocation entry). */
-  vcId: string;
   /**
-   * The chain it carries at the service, root first: the root hop its
-   * responsible party issued (its own authority), or that root plus the hop a
-   * delegating agent signed. Absent: no authority at the service.
+   * Its first base visa (the vcId `helix init` answers); empty for an agent attested for nothing.
+   * Revoking the agent is POST /v1/agents/:did/revoke, which revokes all its base visas.
    */
-  chain?: Hop[];
-  /** Its own status list (a self-custody issuer of hops signs it), once it has delegated. */
-  statusList?: string;
-  /** Safe delegation metadata for the UI; no credential material. */
-  delegatedFromPersonaId?: string;
-  delegatedScopes?: string[];
+  vcId: string;
   revokedAt?: string;
 }
 
@@ -39,20 +25,19 @@ export interface PersonaPublic {
   id: string;
   displayName: string;
   scopes: string[];
-  /** What its chain allows at the service (empty: no authority). */
+  /** What it may do at the service now: what the hand-off it carries allows, else its own attested scopes. */
   authority: string[];
   delegatedFromPersonaId?: string;
   delegatedScopes?: string[];
 }
 
 export function toPublic(p: Persona): PersonaPublic {
-  const leaf = p.chain?.[p.chain.length - 1];
+  const handOff = handOffTo(p.id);
   return {
     id: p.id,
     displayName: p.displayName,
     scopes: p.scopes,
-    authority: leaf?.credentialSubject.allowedAction ?? [],
-    delegatedFromPersonaId: p.delegatedFromPersonaId,
-    delegatedScopes: p.delegatedScopes,
+    authority: handOff ? handOff.scopes : p.scopes,
+    ...(handOff ? { delegatedFromPersonaId: handOff.fromPersonaId, delegatedScopes: handOff.scopes } : {}),
   };
 }

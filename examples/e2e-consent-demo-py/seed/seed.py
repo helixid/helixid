@@ -7,12 +7,12 @@
 #   2. onboards the Travel Planner Agent, self custody: the operator creates
 #      it (admin POST /v1/agents, keyCustody 'self'), and helix_init generates
 #      the agent's key locally and enrolls it with the token. Helix issues its
-#      identity credential and attests its scopes (its Entity Card); the
+#      base visas, one capability attestation per scope (its Entity Card); the
 #      private key stays in the wallets directory;
 #   3. prints the agent DID, both SP DIDs and the Console URL.
 #
 # A user's consent is not seeded: it is given on Helix's consent page, the
-# first time an SP asks (KYA-OS story L3-H).
+# first time an SP asks, for as long as the user chooses there.
 
 from __future__ import annotations
 

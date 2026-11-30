@@ -1,21 +1,22 @@
 // Travel Planner Agent.
 //
-// The agent keeps its own key (self custody, seed/seed.ts ran helix init):
-// it signs every request proof itself; Helix never holds its key. It has no consent
-// logic of its own: when an SP answers with the signed needs_authorization
-// challenge, the agent checks the SP's response proof and hands the user the
-// consent URL, which is Helix's consent page (KYA-OS story L3-H). There the
-// user's own did:key signs the root hop of the agent's chain.
+// The agent keeps its own key (seed/seed.ts ran helix init): it signs every
+// request proof itself; Helix never holds its key. The consent loop is the
+// SDK's callWithConsent (agent/consentAwareCall.ts): when an SP answers with
+// the signed needs_authorization challenge, the SDK checks the SP's response
+// proof and hands back the consent URL, which is Helix's consent page. There
+// the user's own did:key signs one grant for the agent, for as long as the
+// user chooses.
 //
 // The browser flow:
 //   1. POST /api/call             -> { status: 'consent_required', consentUrl, pendingId }
 //   2. the UI opens consentUrl (Helix's page, on Helix's origin)
 //   3. the UI calls POST /api/consent/complete { pendingId }: the agent waits
-//      for the user's decision, keeps the signed root hop and retries the call
-//      with the resume token and the hop
+//      for the user's decision, keeps the grant and sends the call again with it
 //
 // Step 4 of the demo flow short-circuits all of that: /api/call carries the
-// stored hop on the first attempt (renewed without a click when due).
+// grant held in memory on the first attempt. Grants are never written to a
+// file; after a restart the SDK reads them back from Helix.
 //
 // Tool planning is provider-neutral: Gemini, OpenAI, or Anthropic when a key
 // is configured, with a deterministic scripted fallback when it is not.
@@ -25,10 +26,9 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { ConsentFlowError, kyaos } from '@helixid/sdk-js';
+import { ConsentFlowError, EnvSigner, kyaos } from '@helixid/sdk-js';
 import { AIRLINE, DEMO_SERVICE_USER, HOTEL, agentDir, allowLoopbackHttp, env } from '../helixid-config/index.js';
-import { callSpTool, completeConsent, type CallSpToolOptions, type ConsentPrompt } from './consentAwareCall.js';
-import { ConsentStore } from './consentStore.js';
+import { callSpTool, completeConsent, grantKey, type CallSpToolOptions, type ConsentPrompt } from './consentAwareCall.js';
 import { agentPageHtml } from './web.js';
 import {
   createToolPlanner,
@@ -95,24 +95,26 @@ function knownFacts(profile: TripProfile): Record<string, string | number> {
 }
 
 async function main(): Promise<void> {
-  // helix init's output: the agent's DID and kid (helix-agent.json) and its own key (signing-key.env).
-  const dir = agentDir(env.walletsDir);
-  const summaryRaw = await readFile(join(dir, 'helix-agent.json'), 'utf8').catch(() => null);
-  const keyRaw = await readFile(join(dir, 'signing-key.env'), 'utf8').catch(() => null);
-  if (!summaryRaw || !keyRaw) {
-    throw new Error(`No agent identity in ${dir}. Run the seeder first: pnpm run setup`);
-  }
-  const { did: agentDid, kid } = JSON.parse(summaryRaw) as { did: string; kid: string };
-  const keyEnv = Object.fromEntries(
-    keyRaw.split('\n').filter((line) => line.includes('=') && !line.startsWith('#')).map((line) => [line.slice(0, line.indexOf('=')).trim(), line.slice(line.indexOf('=') + 1).trim()]),
-  );
-  // Self custody: the agent signs its own request proofs; its key never leaves this process.
-  const signer = new kyaos.EnvSigner({ did: agentDid, kid: kid.split('#').pop()!, envVar: 'HELIX_SIGNING_KEY', env: keyEnv });
-  const consents = new ConsentStore(join(env.walletsDir, 'travel-planner-consents.json'));
-  // The SPs' did:web documents are hosted by Helix; a local run serves them on loopback http.
+  // The DID documents are hosted by Helix; a local run serves them on loopback http.
   const resolveDid = kyaos.verifier.createDidResolver(
     allowLoopbackHttp ? { rewriteUrl: (url): string => url.replace(/^https:\/\/(localhost|127\.0\.0\.1)([:/])/, 'http://$1$2') } : {},
   );
+  // helix init's output: signing-key.env holds the agent's two variables, HELIX_AGENT_DID and HELIX_SIGNING_KEY.
+  // Set in the environment instead, they win.
+  const dir = agentDir(env.walletsDir);
+  const keyRaw = await readFile(join(dir, 'signing-key.env'), 'utf8').catch(() => null);
+  const keyEnv = Object.fromEntries(
+    (keyRaw ?? '').split('\n').filter((line) => line.includes('=') && !line.startsWith('#')).map((line) => [line.slice(0, line.indexOf('=')).trim(), line.slice(line.indexOf('=') + 1).trim()]),
+  );
+  const agentEnv = { ...keyEnv, ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name === 'HELIX_AGENT_DID' || name === 'HELIX_SIGNING_KEY')) };
+  if (!agentEnv['HELIX_AGENT_DID'] || !agentEnv['HELIX_SIGNING_KEY']) {
+    throw new Error(`No agent identity in ${dir}. Run the seeder first: pnpm run setup`);
+  }
+  // The agent signs its own request proofs; its key never leaves this process. The key id is read from its DID document.
+  const signer = await EnvSigner.fromEnv({ env: agentEnv, resolveDid });
+  const agentDid = signer.did;
+  // The grants the user gave, in memory only, per user and SP.
+  const grants = new kyaos.consent.ConsentGrants();
   /** Challenged calls waiting for the user's decision on Helix's page. */
   const pendingCalls = new Map<string, { options: CallSpToolOptions; prompt: ConsentPrompt; sp: keyof typeof SP_BY_ID }>();
   const spDids = await resolveSpDids();
@@ -363,26 +365,25 @@ async function main(): Promise<void> {
     });
   });
 
-  /** Everything the UI needs to render current authorization state: the root hop the user signed, per SP. */
-  app.get('/api/state', async (_req, res) => {
-    const grants = await Promise.all(
-      Object.values(SP_BY_ID).map(async (sp) => {
-        const serviceDid = spDids[sp.id];
-        const held = await consents.get(serviceDid);
-        return {
-          sp: sp.id,
-          displayName: sp.displayName,
-          serviceDid,
-          hasGrant: Boolean(held),
-          // What the user consented to, not just that they consented.
-          scopes: ((held?.hop['credentialSubject'] as { allowedAction?: string[] } | undefined)?.allowedAction ?? []),
-          windowUntil: held ? new Date(held.windowUntil * 1000).toISOString() : null,
-          // The user's pairwise did:key at this SP: a different key per SP.
-          userDid: held ? (held.hop['issuer'] as string) : null,
-        };
-      }),
-    );
-    res.json({ agentDid: agentDid, serviceUser: DEMO_SERVICE_USER, grants });
+  /** Everything the UI needs to render current authorization state: the grant the user signed, per SP. */
+  app.get('/api/state', (_req, res) => {
+    const held = Object.values(SP_BY_ID).map((sp) => {
+      const serviceDid = spDids[sp.id];
+      const grant = grants.get(grantKey({ serviceDid, serviceUserId: DEMO_SERVICE_USER }));
+      return {
+        sp: sp.id,
+        displayName: sp.displayName,
+        serviceDid,
+        hasGrant: Boolean(grant),
+        // What the user consented to, not just that they consented.
+        scopes: grant?.credentialSubject.allowedAction ?? [],
+        // As long as the user chose on the consent page; never renewed.
+        validUntil: grant?.validUntil ?? null,
+        // The user's pairwise did:key at this SP: a different key per SP.
+        userDid: grant?.issuer ?? null,
+      };
+    });
+    res.json({ agentDid: agentDid, serviceUser: DEMO_SERVICE_USER, grants: held });
   });
 
   app.post('/api/call', async (req, res) => {
@@ -406,8 +407,7 @@ async function main(): Promise<void> {
     const correlationId = `act_${randomUUID().slice(0, 12)}`;
     const options: CallSpToolOptions = {
       signer,
-      agentDid,
-      consents,
+      grants,
       serviceUserId: DEMO_SERVICE_USER,
       spMcpUrl: `${baseUrl}/api/mcp`,
       serviceDid,
@@ -443,8 +443,7 @@ async function main(): Promise<void> {
 
   /**
    * After the UI opened Helix's consent page: waits for the user's decision,
-   * keeps the root hop the user's did:key signed, and retries the challenged
-   * call with the resume token and that hop.
+   * keeps the grant the user's did:key signed, and sends the call again with it.
    */
   app.post('/api/consent/complete', async (req, res) => {
     const { pendingId } = req.body as { pendingId?: string };

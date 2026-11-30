@@ -11,8 +11,9 @@
 // which is what demonstrates live enrollment.
 //
 // Everything here is a real API call: the agent is created and its key enrolled
-// against the live API, its credentials are issued by the live issuer, and its
-// responsible party roots its chain at the service. Nothing is stubbed.
+// against the live API and its credentials are issued by the live issuer. It
+// then acts at the service on its own credential: no chain, nothing else to
+// issue. Nothing is stubbed.
 import 'dotenv/config';
 import { INITIAL_PERSONA, env } from '../config.js';
 import { enrollPersona } from '../personas/enroll.js';
@@ -65,9 +66,9 @@ async function main(): Promise<void> {
   });
   await addPersona(persona);
 
-  log('Helix ID', `Issued credential ${vcId}.`);
+  log('Helix ID', `Issued base visas; the first is ${vcId || 'none'}.`);
   log('Agent', `DID: ${did}`);
-  log('Agent', `Attested: ${persona.scopes.join(', ')}; its chain at the service allows ${persona.chain?.[0]?.credentialSubject.allowedAction?.join(', ') ?? 'nothing'}.`);
+  log('Agent', `Attested: ${persona.scopes.join(', ')}; it acts at the service on its own credential, for those scopes.`);
   log('Agent', `Agent DID ${persona.agentDid} — its key is in its own key directory; HelixID only has the public key.`);
   log('Setup', `Seed complete. Agent creation, enrollment and issuance events are now in Console → Audit (${CONSOLE_URL}).`);
 }

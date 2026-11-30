@@ -1,20 +1,38 @@
 // A persona's own key (self custody): the `signing-key.env` helix init wrote
-// to its key directory. Everything the agent signs -- its request proofs, the
-// hops it delegates, its own status list -- is signed here, locally.
+// to its key directory, with its two variables, HELIX_AGENT_DID and
+// HELIX_SIGNING_KEY. Everything the agent signs -- its request proofs, the
+// hand-offs it starts, its own status list -- is signed here, locally.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EnvSigner, base58btcEncode, kyaos, reissueHop } from '@helixid/sdk-js';
+import { EnvSigner, base58btcEncode, kyaos } from '@helixid/sdk-js';
 import { keyDirFor } from '../config.js';
-import { admin } from '../helixid.js';
-import type { Hop, Persona } from './types.js';
+import { admin, helixFetch } from '../helixid.js';
+import type { Persona } from './types.js';
 
-const ENV_VAR = 'HELIX_SIGNING_KEY';
+/** DID documents are served by HelixID; on a local or compose network its https URLs are read over http. */
+export const resolveDid = kyaos.verifier.createDidResolver({ fetch: helixFetch });
 
-export async function signerOf(persona: Persona): Promise<kyaos.Signer> {
-  const file = await readFile(join(keyDirFor(persona.id), 'signing-key.env'), 'utf8');
-  const hex = file.match(new RegExp(`^${ENV_VAR}=([0-9a-fA-F]+)\\s*$`, 'm'))?.[1];
-  if (!hex) throw new Error(`No ${ENV_VAR} in ${persona.id}'s signing-key.env`);
-  return new EnvSigner({ did: persona.agentDid, envVar: ENV_VAR, env: { [ENV_VAR]: hex } });
+/** `NAME=value` lines of a signing-key.env, comments skipped. */
+function envFile(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const match = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    if (match) env[match[1]!] = match[2]!;
+  }
+  return env;
+}
+
+const signers = new Map<string, Promise<kyaos.Signer>>();
+
+/** The persona's Signer: its key from signing-key.env; the key id is found in its DID document, once. */
+export function signerOf(persona: Persona): Promise<kyaos.Signer> {
+  let signer = signers.get(persona.id);
+  if (!signer) {
+    signer = readFile(join(keyDirFor(persona.id), 'signing-key.env'), 'utf8').then((text) => EnvSigner.fromEnv({ env: envFile(text), resolveDid }));
+    signer.catch(() => signers.delete(persona.id));
+    signers.set(persona.id, signer);
+  }
+  return signer;
 }
 
 /** An eddsa-jcs-2022 Data Integrity proof by `signer` (the document's issuer): what HelixID verifies on a self-signed status list. */
@@ -34,46 +52,13 @@ async function signDataIntegrity(document: Record<string, unknown>, signer: kyao
 }
 
 /**
- * A self-custody issuer signs its own status list (KYA-OS L3-C): HelixID hosts
- * it but holds no key for it, and serves nothing until the issuer has signed
- * the current bits. Re-signed whenever a hop is issued or before a call that
- * carries one of this persona's hops.
+ * A self-custody issuer signs its own status list: HelixID hosts it but holds
+ * no key for it, and serves nothing until the issuer has signed the current
+ * bits. kyaos.handOff signs it when the hand-off is made; it is signed again
+ * before a call that carries the link, as a signed list lapses.
  */
-export async function publishOwnStatusList(persona: Persona): Promise<void> {
-  if (!persona.statusList) return;
+export async function publishOwnStatusList(persona: Persona, statusList: string): Promise<void> {
   const signer = await signerOf(persona);
-  const unsigned = await admin<Record<string, unknown>>('GET', `/v1/status-list/${persona.statusList}/unsigned`);
-  await admin('PUT', `/v1/status-list/${persona.statusList}`, await signDataIntegrity(unsigned, signer));
-}
-
-/**
- * The delegator's hop to `invoker` under the chain it holds, signed with its
- * own key: an entry on its own status list (admin POST
- * /v1/status-list/entries), then the hop built with that entry and signed
- * (the SDK's hop signer, reissueHop, sets the id and the entry and signs).
- */
-export async function delegateHop(
-  from: Persona,
-  parent: Hop[],
-  input: { invoker: string; allowedAction: string[]; validUntil: string },
-): Promise<{ hop: Hop; statusList: string }> {
-  const leaf = parent[parent.length - 1]!;
-  const entry = await admin<{ statusListCredential: string; statusListIndex: string; id?: string }>('POST', '/v1/status-list/entries', { issuer: from.agentDid });
-  const template = {
-    '@context': leaf['@context'],
-    type: ['VerifiableCredential', 'DelegationCredential'],
-    issuer: from.agentDid,
-    validUntil: input.validUntil,
-    credentialSubject: {
-      invoker: input.invoker,
-      parentCapability: leaf.id,
-      invocationTarget: leaf.credentialSubject.invocationTarget,
-      allowedAction: input.allowedAction,
-    },
-  };
-  const hop = (await reissueHop(template, {
-    signer: await signerOf(from),
-    statusEntry: { type: 'BitstringStatusListEntry', statusPurpose: 'revocation', statusListIndex: entry.statusListIndex, statusListCredential: entry.statusListCredential },
-  })) as Hop;
-  return { hop, statusList: entry.statusListCredential.split('/').pop()! };
+  const unsigned = await admin<Record<string, unknown>>('GET', `/v1/status-list/${statusList}/unsigned`);
+  await admin('PUT', `/v1/status-list/${statusList}`, await signDataIntegrity(unsigned, signer));
 }

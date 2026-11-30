@@ -9,7 +9,8 @@
 #
 # KYA-OS throughout (helixid is self custody): each persona's key lives in its
 # own key directory on the shared volume, written by helix init; it signs the
-# persona's request proofs and the hops it delegates. Route contracts (paths,
+# persona's request proofs and the hand-offs it starts. The hand-offs agents
+# received are held in memory only. Route contracts (paths,
 # JSON shapes) match server.ts exactly, since the static web/ frontend is
 # reused unchanged.
 
@@ -18,7 +19,8 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Optional
+from urllib.parse import quote
 
 from flask import Flask, jsonify, request
 
@@ -26,15 +28,18 @@ from agent.chat.llm_error import LlmError
 from agent.chat.run_chat_turn import run_chat_turn
 from agent.tools.protected_call import call_protected_tool
 from config import SCOPES, env
+from helix_sdk.hand_off import HandOffError, hand_off
 from helixid import HelixRefusal, admin
 from personas.enroll import EnrollInput, enroll_persona
-from personas.keys import delegate_hop
+from personas.handoffs import HeldHandOff, drop_hand_off, hand_off_to, keep_hand_off
+from personas.keys import signer_of
+from service.identity import load_service
 from personas.store import add_persona, get_persona, has_persona, list_personas, load_personas, update_persona
 from personas.types import Persona
 
 DELEGATION_SOURCE_ID = "delegation-planner"
 DELEGATION_TARGET_ID = "delegation-research"
-# How long Planner's delegation to Research lasts.
+# How long Planner's hand-off to Research lasts.
 DELEGATION_SECONDS = 60 * 60
 
 app = Flask(__name__)
@@ -48,6 +53,8 @@ def _refusal(error: Exception, fallback: str):
     print(f"[Agent] {fallback}: {error}")
     if isinstance(error, HelixRefusal):
         return jsonify({"error": f"{error.code}: {error}", "code": error.code}), (error.status if error.status >= 400 else 502)
+    if isinstance(error, HandOffError):
+        return jsonify({"error": str(error), "code": f"HAND_OFF_{error.step.upper()}_REFUSED"}), (error.status if error.status is not None and error.status >= 400 else 502)
     return jsonify({"error": str(error) or fallback}), 502
 
 
@@ -101,8 +108,8 @@ def chat():
 
 # ── Public: consume a Console-generated enrollment token, enroll another agent ──
 # helix init runs here: the agent's key is generated in this process and only
-# its public key goes to HelixID. Its responsible party then roots its chain at
-# the service with what its card attests.
+# its public key goes to HelixID. It then acts at the service on its own
+# credential: what its card attests.
 def _slugify(value: str) -> str:
     slug = re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9]+", "-", value.strip().lower()))
     return slug if re.match(r"^[a-z]", slug) else f"agent-{slug or int(time.time() * 1000)}"
@@ -145,7 +152,7 @@ def onboard_agent():
             EnrollInput(id=resolved_persona_id, display_name=resolved_display_name, scopes=[], bootstrap_token=bootstrap_token)
         )
         add_persona(result.persona)
-        print(f'[Agent] Onboarded persona "{result.persona.id}" ({", ".join(result.persona.scopes)}) DID {result.did}, VC {result.vc_id}.')
+        print(f'[Agent] Onboarded persona "{result.persona.id}" ({", ".join(result.persona.scopes)}) DID {result.did}, first base visa {result.vc_id or "none"}.')
         return jsonify({"persona": result.persona.to_public()}), 201
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "onboard failed")
@@ -169,8 +176,11 @@ def call_tool():
 
 
 # ── Demo admin action: revoke the selected agent ───────────────────────────
-# Its identity credential (the revocation entry on its Entity Card) and the
-# root hop its responsible party issued, which takes every hop below it.
+# POST /v1/agents/:did/revoke (admin key): helixid revokes all the agent's
+# base visas and the links it issued, and stops serving its DID document and
+# card (410). The service reads the status lists live on the next call. A
+# hand-off the agent started stops working too: the service refuses a chain
+# whose starting agent is revoked.
 @app.post("/revoke-agent")
 def revoke_agent():
     body = request.get_json(silent=True) or {}
@@ -180,61 +190,62 @@ def revoke_agent():
     persona = get_persona(persona_id)
     if not persona:
         return jsonify({"error": f"Unknown persona: {persona_id}"}), 404
-    if not persona.vc_id:
-        return jsonify({"error": f'Persona "{persona_id}" has no credential to revoke'}), 409
     try:
-        result = admin("POST", f"/v1/vcs/{persona.vc_id}/revoke") or {}
-        root = (persona.chain or [None])[0]
-        revoked_hops: List[str] = []
-        if root is not None:
-            revoked_hops = (admin("DELETE", f"/v1/grants/{root['id']}") or {}).get("revokedVcIds") or [root["id"]]
-        revoked_at = result.get("revokedAt") or _now_iso()
+        result = admin("POST", f"/v1/agents/{quote(persona.agent_did, safe='')}/revoke") or {}
+        revoked_at = _now_iso()
+        revoked_base_visas = result.get("revokedAttestations") or []
+        revoked_links = result.get("revokedLinks") or []
         updated = update_persona(persona.id, revoked_at=revoked_at)
-        print(f'[Agent] Revoked persona "{persona.id}": credential {persona.vc_id} and {len(revoked_hops)} hop(s).')
-        return jsonify({"persona": updated.to_public(), "vcId": persona.vc_id, "revokedHops": revoked_hops, "revoked": True, "revokedAt": revoked_at})
+        print(f'[Agent] Revoked persona "{persona.id}" {persona.agent_did}: {len(revoked_base_visas)} base visa(s), {len(revoked_links)} link(s).')
+        return jsonify({
+            "persona": updated.to_public(),
+            "revoked": True,
+            "revokedAt": revoked_at,
+            "revokedBaseVisas": revoked_base_visas,
+            "revokedLinks": revoked_links,
+            "didDeactivated": bool(result.get("didDeactivated")),
+        })
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "revoke failed")
 
 
-# ── Use case 4: two agents, and narrowed authority delegated between them ──
-def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[str], own_authority: bool) -> Persona:
+# ── Use case 4: two agents, and a narrowed hand-off between them ───────────
+def _ensure_delegation_persona(persona_id: str, display_name: str, scopes: List[str], max_delegation_depth: Optional[int] = None) -> Persona:
     existing = get_persona(persona_id)
+    # A fresh run starts from the persona's own state: no hand-off received.
+    drop_hand_off(persona_id)
     if existing is not None and not existing.revoked_at:
-        # A fresh run starts from the persona's own state: no delegation received.
-        if own_authority:
-            return existing
-        return update_persona(existing.id, chain=None, delegated_from_persona_id=None, delegated_scopes=None)
-    result = enroll_persona(EnrollInput(id=persona_id, display_name=display_name, scopes=scopes, own_authority=own_authority))
+        return existing
+    result = enroll_persona(EnrollInput(id=persona_id, display_name=display_name, scopes=scopes, max_delegation_depth=max_delegation_depth))
     if existing is not None:
         return update_persona(
             existing.id,
             scopes=result.persona.scopes,
             agent_did=result.persona.agent_did,
             vc_id=result.persona.vc_id,
-            chain=result.persona.chain,
-            status_list=None,
             revoked_at=None,
-            delegated_from_persona_id=None,
-            delegated_scopes=None,
         )
     add_persona(result.persona)
-    print(f'[Agent] Created delegation demo persona "{result.persona.id}" DID {result.did}, VC {result.vc_id}.')
+    print(f'[Agent] Created delegation demo persona "{result.persona.id}" DID {result.did}, first base visa {result.vc_id or "none"}.')
     return result.persona
 
 
 @app.post("/delegation-demo-agents")
 def delegation_demo_agents():
     try:
-        source = _ensure_delegation_persona(DELEGATION_SOURCE_ID, "Planner Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]], True)
-        # Attested for both scopes, but no authority of its own at the service.
-        target = _ensure_delegation_persona(DELEGATION_TARGET_ID, "Research Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]], False)
+        # The planner hands work on, so it may have one link below it; the research agent keeps the default 0.
+        source = _ensure_delegation_persona(DELEGATION_SOURCE_ID, "Planner Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]], max_delegation_depth=1)
+        target = _ensure_delegation_persona(DELEGATION_TARGET_ID, "Research Agent", [SCOPES["FLIGHTS_READ"], SCOPES["FLIGHTS_BOOK"]])
         return jsonify({"source": source.to_public(), "target": target.to_public()}), 201
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "delegation setup failed")
 
 
-# The delegator signs a hop to the target under the chain it holds, with its own
-# key, on its own status list. The target then carries root -> delegator -> target.
+# The starting agent signs a hand-off to the target with its own key
+# (hand_off): an entry on its own status list, the link, its own list signed,
+# and HelixID keeps the copy. When the starting agent itself carries a
+# hand-off, it passes that chain on with one more link. The target then
+# carries the chain, acting for the starting agent.
 @app.post("/delegate-agent")
 def delegate_agent():
     body = request.get_json(silent=True) or {}
@@ -248,27 +259,32 @@ def delegate_agent():
         return jsonify({"error": f"Unknown source persona: {from_persona_id}"}), 404
     if not to_persona:
         return jsonify({"error": f"Unknown target persona: {to_persona_id}"}), 404
-    parent = from_persona.chain
-    held = set(((parent or [{}])[-1].get("credentialSubject") or {}).get("allowedAction") or [])
-    if not parent or not all(scope in held for scope in scopes):
+    parent = hand_off_to(from_persona.id)
+    held = set(parent.scopes if parent is not None else from_persona.scopes)
+    missing = [scope for scope in scopes if scope not in held]
+    if missing:
         return (
-            jsonify(
-                {
-                    "error": f'{from_persona.display_name} holds no authority to delegate {", ".join(scopes)}. Click "Create demo agents" to refresh the demo agents, then delegate again.',
-                    "code": "SCOPE_ESCALATION_DENIED",
-                }
-            ),
+            jsonify({"error": f'{from_persona.display_name} does not hold {", ".join(missing)}, so it cannot hand it on.', "code": "SCOPE_ESCALATION_DENIED"}),
             409,
         )
     try:
-        parent_until = datetime.fromisoformat(parent[-1]["validUntil"].replace("Z", "+00:00"))
-        until = min(datetime.now(timezone.utc) + timedelta(seconds=DELEGATION_SECONDS), parent_until)
+        until = datetime.now(timezone.utc) + timedelta(seconds=DELEGATION_SECONDS)
+        if parent is not None:
+            until = min(until, datetime.fromisoformat(parent.chain[-1]["validUntil"].replace("Z", "+00:00")))
         valid_until = until.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        hop, status_list = delegate_hop(from_persona, parent, to_persona.agent_did, scopes, valid_until)
-        updated_source = update_persona(from_persona.id, status_list=status_list)
-        updated_target = update_persona(to_persona.id, chain=[*parent, hop], delegated_from_persona_id=from_persona.id, delegated_scopes=scopes)
-        print(f'[Agent] Delegated {", ".join(scopes)} from "{from_persona.id}" to "{to_persona.id}" with hop {hop["id"]}.')
-        return jsonify({"from": updated_source.to_public(), "to": updated_target.to_public(), "delegatedHopId": hop["id"], "scopes": scopes, "validUntil": valid_until})
+        handed = hand_off(
+            env.helix_api_url,
+            signer_of(from_persona),
+            to_persona.agent_did,
+            scopes,
+            **({"chain": parent.chain} if parent is not None else {"service_did": load_service().did}),
+            valid_until=valid_until,
+        )
+        link = handed["link"]
+        status_list = str((link.get("credentialStatus") or {}).get("statusListCredential") or "").rsplit("/", 1)[-1]
+        keep_hand_off(to_persona.id, HeldHandOff(from_persona_id=from_persona.id, chain=list(handed["chain"]), scopes=list(scopes), status_list=status_list))
+        print(f'[Agent] "{from_persona.id}" handed {", ".join(scopes)} to "{to_persona.id}" with link {link["id"]}.')
+        return jsonify({"from": from_persona.to_public(), "to": to_persona.to_public(), "delegatedHopId": link["id"], "scopes": scopes, "validUntil": link.get("validUntil", valid_until)})
     except Exception as error:  # noqa: BLE001
         return _refusal(error, "delegation failed")
 

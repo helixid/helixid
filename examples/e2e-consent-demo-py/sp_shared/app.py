@@ -5,11 +5,12 @@
 #                   anyone; a scoped tool needs the user's consent, verified
 #                   from the call itself (see kyaos_gate.py).
 #
-# KYA-OS story L3-H: consent is not a grant this SP signs. A call without the
-# user's authority gets the signed needs_authorization challenge; its
-# authorizationUrl is Helix's consent page, branded as this SP, where the
-# user's own did:key signs the root of the agent's chain. The agent retries
-# with that hop; this SP verifies it like any other chain. The SP renders no
+# Consent is not a grant this SP signs. A call without the user's authority
+# gets the signed needs_authorization challenge; its authorizationUrl is
+# Helix's consent page, branded as this SP, where the user's own did:key
+# signs one grant for the agent, for as long as the user chooses. The agent
+# sends the call again with that grant; this SP verifies it like any other
+# chain. The SP renders no
 # consent page and holds no key able to sign as a user.
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ def create_sp_app(definition: SpDefinition, issuer_did: str, gate: Gate, audit: 
             return jsonify(_jsonrpc_result(rpc_id, gate.sign(call_request, refused, "denied")))
 
         scopes: List[str] = list(verdict.scopes or [])
-        # L3-E: a retry after consent carries the resume token and the new hop; the hop is verified in full before it grants anything.
+        # A retry that carries a resume token and the grant (an agent may send one; this demo's agent sends the call again with the grant instead): the grant is verified in full before it grants anything.
         retry = gate.needs_authorization.read_retry({"input": args})
         if retry is not None:
             try:
@@ -163,7 +164,7 @@ def _summarize_tool_result(tool_name: str, output: Dict[str, Any]) -> str:
 
 
 def _run_tool(tool_name: str, args: Dict[str, Any], agent_did: str, user_did: Optional[str] = None) -> Dict[str, Any]:
-    # user_did: the user's did:key that signed the root hop -- whom the booking is for.
+    # user_did: the user's did:key that signed the grant -- whom the booking is for.
     on_behalf_of = {} if user_did is None else {"onBehalfOf": user_did}
     if tool_name == "search_flights":
         origin = str(args.get("origin", "")).upper()

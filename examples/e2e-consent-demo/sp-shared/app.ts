@@ -5,11 +5,12 @@
 //                   anyone; a scoped tool needs the user's consent, verified
 //                   from the call itself (see kyaos-gate.ts).
 //
-// KYA-OS story L3-H: consent is not a grant this SP signs. A call without the
-// user's authority gets the signed needs_authorization challenge; its
-// authorizationUrl is Helix's consent page, branded as this SP, where the
-// user's own did:key signs the root of the agent's chain. The agent retries
-// with that hop; this SP verifies it like any other chain. The SP renders no
+// Consent is not a grant this SP signs. A call without the user's authority
+// gets the signed needs_authorization challenge; its authorizationUrl is
+// Helix's consent page, branded as this SP, where the user's own did:key
+// signs one grant for the agent, for as long as the user chooses. The agent
+// sends the call again with that grant; this SP verifies it like any other
+// chain. The SP renders no
 // consent page and holds no key able to sign as a user.
 
 import express, { type Express, type Request, type Response } from 'express';
@@ -144,7 +145,7 @@ export function createSpApp(options: SpAppOptions): SpApp {
     }
 
     let scopes = verdict.scopes;
-    // L3-E: a retry after consent carries the resume token and the new hop; the hop is verified in full before it grants anything.
+    // A retry that carries a resume token and the grant (an agent may send one; this demo's agent sends the call again with the grant instead): the grant is verified in full before it grants anything.
     const retry = gate.needsAuthorization.readRetry({ input: args });
     if (retry !== undefined) {
       try {
@@ -239,7 +240,7 @@ function runTool(
   toolName: string,
   args: Record<string, unknown>,
   agentDid: string,
-  /** The user's did:key that signed the root hop: whom the booking is for. */
+  /** The user's did:key that signed the grant: whom the booking is for. */
   userDid?: string,
 ): Record<string, unknown> {
   const onBehalfOf = userDid === undefined ? {} : { onBehalfOf: userDid };

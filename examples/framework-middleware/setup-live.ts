@@ -6,12 +6,14 @@
 //
 // One-time operator setup, against a running helixid:
 //   1. register the service the agent will call (POST /v1/services);
-//   2. create a self-custody agent (POST /v1/agents, story F-3) and run
-//      `helix init` for it here: its key is generated on this machine and
-//      only the public half reaches helixid;
-//   3. root the agent's authority over the service (POST /v1/grants): one
-//      delegation hop (§6.10), the agent's chain.
-// It records the result in agent/agent.json for langchain.ts and mcp.ts.
+//   2. create a self-custody agent (POST /v1/agents) with the scopes it is
+//      attested for, and run `helix init` for it here: its key is generated
+//      on this machine and only the public half reaches helixid.
+// There is no chain to issue: the agent calls on its own credential (the
+// capabilities its card attests), which the service's gate accepts by
+// default, as far as the service offers those scopes.
+// It records the agent's DID, key id, key file and service in
+// agent/agent.json for langchain.ts and mcp.ts; no credential is kept there.
 
 import 'dotenv/config';
 import { writeFile } from 'node:fs/promises';
@@ -41,17 +43,13 @@ async function main(): Promise<void> {
   const created = await admin<{ did: string; enrollmentToken: string }>('POST', '/v1/agents', { name: `framework-agent-${suffix}`, scopes: agentScopes, keyCustody: 'self', didHosting: 'helix' });
   const init = await helixInit({ apiUrl: helixApiUrl, enrollmentToken: created.enrollmentToken, outDir: join(exampleRoot, 'agent') });
   logStep('Setup', `Agent ${init.did} enrolled by helix init; its key is in ${init.files.signingKey} and was never sent.`);
-
-  const card = (await (await fetch(`${helixApiUrl}/${init.did.split(':').slice(3).map(decodeURIComponent).join('/')}/card.json`)).json()) as { responsibleParty?: string };
-  const root = await admin<{ hop: { id: string } }>('POST', '/v1/grants', { issuer: card.responsibleParty, invoker: init.did, invocationTarget: service.did, allowedAction: agentScopes });
-  logStep('Setup', `Root hop ${root.hop.id}: ${agentScopes.join(', ')} at the service.`);
+  logStep('Setup', `The agent's card attests ${agentScopes.join(', ')}; it calls on that credential, with no chain.`);
 
   const identity: AgentIdentity = {
     agentDid: init.did,
     kid: init.kid.slice(init.kid.indexOf('#') + 1),
     signingKeyFile: init.files.signingKey,
     serviceDid: service.did,
-    chain: [root.hop],
   };
   await writeFile(agentIdentityPath, `${JSON.stringify(identity, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   logStep('Setup', `Recorded in ${agentIdentityPath}.`);

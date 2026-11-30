@@ -7,7 +7,7 @@ This document maps major Helix ID flows to the public surfaces in [public-surfac
 Brief flow:
 
 1. Operator creates enrollment token.
-2. Agent redeems it; the server generates and holds the agent's key, creates its DID, and issues its VC (agent self-custody is retired — there is no wallet file).
+2. Agent redeems it. With `helix init` (the custody routes) the agent's key is generated on its own machine and only the public half is sent; the server creates its DID document, which names the issuer DID as controller, and issues its credentials. The legacy `POST /v1/onboard` route instead generates and holds the key on the server.
 3. Agent signs a VP for a target service.
 4. Verifier checks VP, VC, scopes, delegation chain, and revocation status.
 
@@ -26,7 +26,7 @@ Surfaces used:
 
 Brief flow:
 
-1. A server-custody agent delegates a reduced set of scopes to another DID; the server signs the delegated VC on the delegator's behalf (agent self-custody is retired, so the delegator never holds or uses its own key directly).
+1. An agent delegates a reduced set of scopes to another DID. An agent that holds its own key signs the hop itself with the SDK; for an agent made through the legacy onboarding route the server signs on its behalf.
 2. Delegate uses the delegated VC to create a VP.
 3. Verifier validates the full delegation chain.
 

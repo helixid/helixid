@@ -17,6 +17,7 @@
 import {
   AdminAuthRequiredError,
   type CustodyAction,
+  type CustodyDefaults,
   type KeyStore,
   type KeyStoreKeyInfo,
   type PublicKeyJwk,
@@ -65,6 +66,14 @@ export class SelfCustodyOnlyKeyStore implements KeyStore {
     return [];
   }
 }
+
+/**
+ * The custody default of a server that holds no private keys: the owner's
+ * own key, the DID document served here. Core's built-in default is a
+ * Helix-held key, which helixid refuses, so the custody routes are given
+ * this one (`defaultsOf`).
+ */
+export const SELF_CUSTODY_ONLY_DEFAULTS: Readonly<CustodyDefaults> = Object.freeze({ defaultKeyCustody: 'self', defaultDidHosting: 'helix' });
 
 function asksForHelixCustody(request: FastifyRequest): boolean {
   const body = request.body;

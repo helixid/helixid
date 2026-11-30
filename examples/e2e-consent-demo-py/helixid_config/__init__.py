@@ -132,7 +132,7 @@ SPS = [AIRLINE, HOTEL]
 # enrollment. The user's consent never widens this: the consent screen offers
 # only these scopes intersected with the SP's catalog, and verification
 # intersects the chain with them (effectiveScopes), so the agent credential is
-# the upper bound and the root hop the user signed is the per-SP consent
+# the upper bound and the grant the user signed is the per-SP consent
 # within it.
 AGENT_PRIVILEGE_SCOPES = [SCOPES["BOOK_FLIGHTS"], SCOPES["MODIFY_BOOKING"], SCOPES["BOOK_HOTEL"]]
 
@@ -151,15 +151,15 @@ class Env:
     console_url: str
     # The API's admin key: the seeder enrolls both SPs and the agent with it.
     admin_api_key: str
-    # Identity directory: each SP's DID with its own signing key, the agent's
-    # DID with its own signing key (helix init's output), and the agent's
-    # consent hops (demo only: keep real keys in a secret store or KMS).
+    # Identity directory: each SP's DID with its own signing key, and the
+    # agent's DID with its own signing key (helix init's output; demo only:
+    # keep real keys in a secret store or KMS). The agent's grants are held in
+    # memory, never here.
     wallets_dir: str
     agent_port: int
-    # How long a user's consent lasts (default 30 days), and each hop inside it
-    # (default 1 h, renewed by the agent without a click).
+    # The longest a user may allow the agent at an SP (default 30 days); the
+    # user picks this or less on the consent page.
     consent_window_seconds: int
-    consent_hop_lifetime_seconds: int
     airline_url: str
     hotel_url: str
     llm_provider: str
@@ -178,7 +178,6 @@ def _load_env() -> Env:
         wallets_dir=os.environ.get("WALLETS_DIR", os.path.join(os.path.dirname(__file__), "..", ".data", "wallets")),
         agent_port=int(os.environ.get("AGENT_PORT", "4200")),
         consent_window_seconds=int(os.environ.get("CONSENT_WINDOW_SECONDS") or 30 * 24 * 3600),
-        consent_hop_lifetime_seconds=int(os.environ.get("CONSENT_HOP_LIFETIME_SECONDS") or 3600),
         airline_url=os.environ.get("AIRLINE_URL", f"http://{host}:{AIRLINE.port}"),
         hotel_url=os.environ.get("HOTEL_URL", f"http://{host}:{HOTEL.port}"),
         llm_provider=os.environ.get("LLM_PROVIDER", "gemini"),

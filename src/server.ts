@@ -70,10 +70,12 @@ import {
   ConsentRepository,
   ConsentService,
   UserKeyService,
+  userKeyGrantsFrom,
   DbKeyStore,
   WrappedKeyRepository,
   resolveKeyEncryptionKey,
   consentAgentScopes,
+  consentAgentName,
   consentServiceDirectory,
   ServiceProviderService,
   ServiceRepository,
@@ -86,14 +88,13 @@ import {
   vcRoutes,
   VCService,
   verifyRoutes,
-  helixStatusListIssuers,
   type DIDDocument,
   type DidResolver,
   type RedisLike,
   type RedisPubSubLike,
   type Signer,
 } from '@helixid/core';
-import { SelfCustodyOnlyKeyStore, selfCustodyAuthorize } from './self-custody.js';
+import { SELF_CUSTODY_ONLY_DEFAULTS, SelfCustodyOnlyKeyStore, selfCustodyAuthorize } from './self-custody.js';
 import { registryOnboarding } from './registry.js';
 
 const config = loadConfigFromEnv();
@@ -170,8 +171,9 @@ const vcService = new VCService(
   statusListCache,
   config.STATUS_LIST_CACHE_L1_TTL_SECONDS,
 );
-// Agent self-custody has been retired — every agent's private key is now
-// generated and held here, encrypted with this one shared master key. Unset
+// The legacy onboarding route (POST /v1/onboard) generates each agent's
+// private key here and holds it encrypted with this one shared master key
+// (agents made through the custody routes hold their own key). Unset
 // in dev falls back to a random per-process key (fine for local dev; means
 // encrypted DidKey rows don't survive a restart in that mode) — same
 // pattern as HOSTED_ACCESS_TOKEN_SECRET below it.
@@ -269,7 +271,8 @@ const custodyService = new CustodyService({
   host: config.DID_DOMAIN,
   didCache,
   recheck: custodyRecheckSettings(config),
-  credentialDetails: credentialCardDetails(vcService, { actsOnUserConsent: (did) => consentRepository.hasRequestForAgent(did), omitResponsibleParty: true }),
+  // An agent's card: its active base visas (capability attestations); no responsible party, no identity credential.
+  credentialDetails: credentialCardDetails(vcService),
   // KYA-OS story C-E: a self-custody agent rotates its key with the SDK's rotateKey();
   // both keys stay listed for KEY_ROTATION_OVERLAP_SECONDS, and its leaf hops are reissued.
   rotationOverlapSeconds: config.KEY_ROTATION_OVERLAP_SECONDS,
@@ -290,7 +293,7 @@ const consentKeyStore = new DbKeyStore({
   keyEncryptionKeyId: consentKeyEncryption.keyEncryptionKeyId,
 });
 const consentRepository = new ConsentRepository(prisma, sqlite);
-const userKeyService: UserKeyService = new UserKeyService({ repo: consentRepository, keyStore: consentKeyStore, audit: auditTrail });
+const userKeyService: UserKeyService = new UserKeyService({ repo: consentRepository, keyStore: consentKeyStore, grantsOf: userKeyGrantsFrom(credentialService), audit: auditTrail });
 const consentService = new ConsentService({
   repo: consentRepository,
   userKeys: userKeyService,
@@ -300,14 +303,14 @@ const consentService = new ConsentService({
   apiBaseUrl: config.API_BASE_URL,
   serviceOf: consentServiceDirectory({ services: serviceRepository, custody: custodyService }),
   agentScopesOf: consentAgentScopes(serviceProviderService),
+  agentNameOf: consentAgentName(custodyService),
   audit: auditTrail,
   requestTtlSeconds: config.CONSENT_REQUEST_TTL_SECONDS,
   maxWindowSeconds: config.CONSENT_MAX_WINDOW_SECONDS,
 });
-// Cards of agents acting on user consent leave responsibleParty out (L3-H): each chain's root is its own.
-// Own authority (four-clients, 2026-11-24): agent cards name no responsibleParty, so an agent may call a
-// service that opts in on its own attested capabilities; a chain it carries is checked against its own root.
-const consentCardDetails = credentialCardDetails(vcService, { actsOnUserConsent: (did) => consentRepository.hasRequestForAgent(did), omitResponsibleParty: true });
+// Agent cards carry their active base visas and name no responsible party: an agent may act on its own attested
+// capabilities, and a chain it carries is checked against its own first link.
+const consentCardDetails = credentialCardDetails(vcService);
 
 // Own-hosted agents waiting for their documents are re-checked in the background.
 const custodyRecheck = new CustodyRecheckScheduler(custodyService, { tickSeconds: config.CUSTODY_RECHECK_TICK_SECONDS });
@@ -429,7 +432,6 @@ await app.register(registryRoutes, {
 await app.register(vcRoutes, {
   prefix: '/v1/vcs',
   vcService,
-  credentialService,
   statusLists: statusListService,
   adminApiKey: config.HELIX_ADMIN_API_KEY,
 });
@@ -437,6 +439,13 @@ await app.register(statusListRoutes, {
   prefix: '/v1/status-list',
   statusLists: statusListService,
   adminApiKey: config.HELIX_ADMIN_API_KEY,
+  // An agent of this server takes an entry on its own list for a link it signs itself, and hands Helix its copy.
+  signedEntryClaims: {
+    resolveDid: resolvePublicDid,
+    apiBaseUrl: config.API_BASE_URL,
+    mayClaim: async (did: string): Promise<boolean> => (await consentAgentScopes(serviceProviderService)(did)) !== undefined,
+    storeLink: (link: unknown, signerDid: string, requestId: string) => credentialService.registerLink(link, signerDid, resolvePublicDid, requestId),
+  },
 });
 // KYA-OS story L3-C: signed revocation requests, cascading, and the revocation signal (SSE + RFC 8935 push).
 await app.register(revocationRoutes, {
@@ -450,9 +459,9 @@ await app.register(eventRoutes, { prefix: '/v1/events', signals: revocationSigna
 await app.register(verifyRoutes, {
   prefix: '/v1/verify',
   allowLoopbackHttp: config.NODE_ENV !== 'production',
-  // The Helix issuer keeps the identity list every hosted card names (§10.3); without
-  // this binding the spec-strict keeper rule refuses every Helix-hosted agent here.
-  statusListIssuers: helixStatusListIssuers(config.HELIX_ISSUER_DID, config.API_BASE_URL),
+  // No status-list binding: every agent's DID document names the issuer (HELIX_ISSUER_DID) as its
+  // controller, the issuer signs the agent's identity credential and its list, and the verifier
+  // accepts the list the controller signs.
 });
 await app.register(sessionRoutes, {
   prefix: '/v1/sessions',
@@ -491,6 +500,8 @@ await app.register(custodyRoutes, {
     await selfCustodyAuthorizer(request, action);
     if (action.action === 'createAgent') onboarding.check(request);
   },
+  // helixid holds no private keys, so its default is the owner's own key (core's built-in default is a Helix-held key).
+  defaultsOf: () => SELF_CUSTODY_ONLY_DEFAULTS,
   // Registry v3: the "Make discoverable" choice; a discoverable agent is registered with the Helix registry once active.
   onCreated: (request, result) => (result.subjectType === 'agent' ? onboarding.created(request, result.did) : undefined),
   onActivated: (_request, result) => onboarding.activated(result),

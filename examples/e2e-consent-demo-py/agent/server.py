@@ -1,28 +1,28 @@
 # Travel Planner Agent. Python port of examples/e2e-consent-demo/agent/server.ts.
 #
-# The agent keeps its own key (self custody: seed/seed.py ran helix init): it
-# signs every request proof itself; Helix never holds its key. It has no consent
-# logic of its own: when an SP answers with the signed needs_authorization
-# challenge, the agent checks the SP's response proof and hands the user the
-# consent URL, which is Helix's consent page (KYA-OS story L3-H). There the
-# user's own did:key signs the root hop of the agent's chain.
+# The agent keeps its own key (seed/seed.py ran helix init): it signs every
+# request proof itself; Helix never holds its key. The consent loop is the
+# SDK's call_with_consent (agent/consent_aware_call.py): when an SP answers
+# with the signed needs_authorization challenge, the SDK checks the SP's
+# response proof and hands back the consent URL, which is Helix's consent
+# page. There the user's own did:key signs one grant for the agent, for as
+# long as the user chooses.
 #
 # The browser flow:
 #   1. POST /api/call             -> { status: 'consent_required', consentUrl, pendingId }
 #   2. the UI opens consentUrl (Helix's page, on Helix's origin)
 #   3. the UI calls POST /api/consent/complete { pendingId }: the agent waits
-#      for the user's decision, keeps the signed root hop and retries the call
-#      with the resume token and the hop
+#      for the user's decision, keeps the grant and sends the call again with it
 #
 # Step 4 of the demo flow short-circuits all of that: /api/call carries the
-# stored hop on the first attempt (renewed without a click when due).
+# grant held in memory on the first attempt. Grants are never written to a
+# file; after a restart the SDK reads them back from Helix.
 #
 # Tool planning is provider-neutral: Gemini, OpenAI, or Anthropic when a key
 # is configured, with a deterministic scripted fallback when it is not.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import uuid
@@ -42,8 +42,7 @@ from helix_sdk.crypto.jws import EnvSigner  # noqa: E402
 from helix_sdk.errors import ConsentFlowError  # noqa: E402
 from helix_sdk.verifier.resolve import create_did_resolver  # noqa: E402
 
-from agent.consent_aware_call import CallSpToolOptions, call_sp_tool, complete_consent  # noqa: E402
-from agent.consent_store import ConsentStore  # noqa: E402
+from agent.consent_aware_call import CallSpToolOptions, call_sp_tool, complete_consent, grant_key  # noqa: E402
 from agent.conversation import (  # noqa: E402
     city_label,
     extract_slots,
@@ -69,7 +68,6 @@ from helixid_config import AIRLINE, DEMO_SERVICE_USER, HOTEL, agent_dir, allow_l
 SP_BY_ID = {"airline": AIRLINE, "hotel": HOTEL}
 AGENT_USERNAME = "traveler"
 AGENT_PASSWORD = "demo123"
-AGENT_ID = "travel-planner"
 
 DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-sonnet-4-5"}
 
@@ -97,23 +95,25 @@ def _known_facts(profile: Dict[str, Any]) -> Dict[str, Any]:
     return known
 
 
-def _load_agent() -> tuple:
-    """helix init's output: the agent's DID and kid (helix-agent.json) and its own key (signing-key.env)."""
+def _agent_env() -> Dict[str, str]:
+    """The agent's two variables, HELIX_AGENT_DID and HELIX_SIGNING_KEY: from the signing-key.env helix init
+    wrote, or from the environment, which wins."""
     directory = agent_dir(env.wallets_dir)
-    summary_file = os.path.join(directory, "helix-agent.json")
     key_file = os.path.join(directory, "signing-key.env")
-    if not (os.path.exists(summary_file) and os.path.exists(key_file)):
-        raise RuntimeError(f"No agent identity in {directory}. Run the seeder first: python -m seed.seed")
-    with open(summary_file, "r", encoding="utf-8") as f:
-        summary = json.load(f)
     key_env: Dict[str, str] = {}
-    with open(key_file, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if "=" in line and not line.startswith("#"):
-                name, value = line.split("=", 1)
-                key_env[name.strip()] = value.strip()
-    return summary["did"], summary["kid"], key_env
+    if os.path.exists(key_file):
+        with open(key_file, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    name, value = line.split("=", 1)
+                    key_env[name.strip()] = value.strip()
+    for name in ("HELIX_AGENT_DID", "HELIX_SIGNING_KEY"):
+        if os.environ.get(name):
+            key_env[name] = os.environ[name]
+    if not (key_env.get("HELIX_AGENT_DID") and key_env.get("HELIX_SIGNING_KEY")):
+        raise RuntimeError(f"No agent identity in {directory}. Run the seeder first: python -m seed.seed")
+    return key_env
 
 
 def _resolve_sp_dids() -> Dict[str, str]:
@@ -136,15 +136,16 @@ def _fetch_json(url: str) -> Any:
 
 
 def create_app() -> tuple:
-    agent_did, kid, key_env = _load_agent()
-    # Self custody: the agent signs its own request proofs; its key never leaves this process.
-    signer = EnvSigner(agent_did, kid=kid, env_var="HELIX_SIGNING_KEY", env=key_env)
-    consents = ConsentStore(os.path.join(env.wallets_dir, f"{AGENT_ID}-consents.json"))
-    # The SPs' did:web documents are hosted by Helix; a local run serves them on loopback http.
+    # The DID documents are hosted by Helix; a local run serves them on loopback http.
     resolve_did = create_did_resolver(
         _fetch_json,
         rewrite_url=(lambda url: re.sub(r"^https://(localhost|127\.0\.0\.1)([:/])", r"http://\1\2", url)) if allow_loopback_http else None,
     )
+    # The agent signs its own request proofs; its key never leaves this process. The key id is read from its DID document.
+    signer = EnvSigner.from_env(env=_agent_env(), resolve_did=resolve_did)
+    agent_did = signer.did
+    # The grants the user gave, in memory only, per user and SP.
+    grants = helix_consent.ConsentGrants()
     sp_dids = _resolve_sp_dids()
     # Challenged calls waiting for the user's decision on Helix's page.
     pending_calls: Dict[str, Dict[str, Any]] = {}
@@ -339,26 +340,26 @@ def create_app() -> tuple:
 
     @app.get("/api/state")
     def state() -> Any:
-        """Everything the UI needs to render current authorization state: the root hop the user signed, per SP."""
-        grants = []
+        """Everything the UI needs to render current authorization state: the grant the user signed, per SP."""
+        held_grants = []
         for sp in SP_BY_ID.values():
             service_did = sp_dids[sp.id]
-            held = consents.get(service_did)
-            hop = (held or {}).get("hop") or {}
-            grants.append(
+            grant = grants.get(grant_key(service_did, DEMO_SERVICE_USER))
+            held_grants.append(
                 {
                     "sp": sp.id,
                     "displayName": sp.display_name,
                     "serviceDid": service_did,
-                    "hasGrant": bool(held),
+                    "hasGrant": grant is not None,
                     # What the user consented to, not just that they consented.
-                    "scopes": (hop.get("credentialSubject") or {}).get("allowedAction", []),
-                    "windowUntil": datetime.fromtimestamp(held["windowUntil"], timezone.utc).isoformat().replace("+00:00", "Z") if held else None,
+                    "scopes": ((grant or {}).get("credentialSubject") or {}).get("allowedAction", []),
+                    # As long as the user chose on the consent page; never renewed.
+                    "validUntil": (grant or {}).get("validUntil"),
                     # The user's pairwise did:key at this SP: a different key per SP.
-                    "userDid": hop.get("issuer") if held else None,
+                    "userDid": (grant or {}).get("issuer"),
                 }
             )
-        return jsonify({"agentDid": agent_did, "serviceUser": DEMO_SERVICE_USER, "grants": grants})
+        return jsonify({"agentDid": agent_did, "serviceUser": DEMO_SERVICE_USER, "grants": held_grants})
 
     @app.post("/api/call")
     def call() -> Any:
@@ -376,8 +377,7 @@ def create_app() -> tuple:
         correlation_id = f"act_{uuid.uuid4().hex[:12]}"
         options = CallSpToolOptions(
             signer=signer,
-            agent_did=agent_did,
-            consents=consents,
+            grants=grants,
             service_user_id=DEMO_SERVICE_USER,
             sp_mcp_url=f"{base_url}/api/mcp",
             service_did=service_did,
@@ -418,8 +418,8 @@ def create_app() -> tuple:
 
     @app.post("/api/consent/complete")
     def consent_complete() -> Any:
-        """After the UI opened Helix's consent page: waits for the user's decision, keeps the root hop
-        the user's did:key signed, and retries the challenged call with the resume token and that hop."""
+        """After the UI opened Helix's consent page: waits for the user's decision, keeps the grant the
+        user's did:key signed, and sends the call again with it."""
         body = request.get_json(silent=True) or {}
         pending = pending_calls.pop(body.get("pendingId") or "", None)
         if pending is None:

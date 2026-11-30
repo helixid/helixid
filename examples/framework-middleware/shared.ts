@@ -15,12 +15,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const exampleRoot = __dirname;
 /**
  * What setup records for the agent: its DID and key id, where `helix init`
- * wrote its private key (it never leaves this machine), the service it acts
- * at, and its delegation chain there (the root hop the operator issued).
+ * wrote its private key (it never leaves this machine), and the service it
+ * acts at. No credential: the agent calls on its own credential, its card.
  */
 export const agentIdentityPath = join(exampleRoot, 'agent', 'agent.json');
 export const helixApiUrl = (process.env.HELIX_API_URL ?? process.env.API_BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
-/** The operator's admin key: setup registers the service, creates the agent and issues its root hop. */
+/** The operator's admin key: setup registers the service and creates the agent. */
 export const adminApiKey = process.env.HELIX_ADMIN_API_KEY ?? '';
 /** What the agent is attested for, and what the service's tools need. */
 export const agentScopes = ['read:orders', 'read:catalog'];
@@ -32,7 +32,6 @@ export interface AgentIdentity {
   kid: string;
   signingKeyFile: string;
   serviceDid: string;
-  chain: unknown[];
 }
 
 export function logStep(scope: string, message: string): void {
@@ -69,17 +68,17 @@ export async function agentSigner(identity: AgentIdentity): Promise<kyaos.Signer
 }
 
 /**
- * The service's in-process verifier (story F-2): DID documents, cards and
+ * The service's in-process verifier: DID documents, cards and
  * status lists read from their publishers, nothing asked of a Helix database.
- * Against a local helixid it reads http on loopback, and binds the Helix
- * issuer to its identity status list (the list every hosted card names,
- * SPEC-ENTITY-CARD §10.3).
+ * An agent's own credential is accepted by default (no chain needed), for the
+ * scopes its card attests and the service offers.
+ * Against a local helixid it reads http on loopback. No status-list
+ * setting is needed: the list behind an agent's card is signed by the
+ * controller its DID document names.
  */
 export async function serviceVerifier(serviceDid: string): Promise<LocalVerifier> {
-  const health = (await (await fetch(`${helixApiUrl}/health`)).json()) as { issuerDid: string };
   return createLocalVerifier({
     serviceDid,
     allowLoopbackHttp: true,
-    statusListIssuers: { [health.issuerDid]: [`${helixApiUrl}/v1/status-list/helix-status-list-1`] },
   });
 }

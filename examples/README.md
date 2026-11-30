@@ -24,9 +24,9 @@ docker compose up --build
 
 | Demo | Language | What it proves | LLM key |
 |---|---|---|---|
-| [`e2e-travel-concierge`](./e2e-travel-concierge) | TypeScript | A self-custody LLM agent signs a request proof per call; the MCP service verifies it and the agent's chain in-process before a tool runs | required |
+| [`e2e-travel-concierge`](./e2e-travel-concierge) | TypeScript | A self-custody LLM agent signs a request proof per call; the MCP service verifies it in-process before a tool runs, on the agent's own credential or on a hand-off another agent signed | required |
 | [`e2e-travel-concierge-py`](./e2e-travel-concierge-py) | Python | Same flow through `helixid-sdk-py` | required |
-| [`e2e-consent-demo`](./e2e-consent-demo) | TypeScript | Two independent Service Providers each ask the user's consent on Helix's consent page, where the user's own key signs the agent's root hop; the second booking with the same SP reuses it instead of re-prompting | optional |
+| [`e2e-consent-demo`](./e2e-consent-demo) | TypeScript | Two independent Service Providers each ask the user's consent on Helix's consent page, where the user picks how long to allow and her own key signs one grant to the agent; the second booking with the same SP reuses it instead of re-prompting | optional |
 | [`e2e-consent-demo-py`](./e2e-consent-demo-py) | Python | Same flow through `helixid-sdk-py` | optional |
 
 **How the demos are wired.** Every demo builds `helix-api` from this repo's
@@ -90,7 +90,7 @@ curl -s http://localhost:7100/mcp \
 ```
 
 **A booking is refused with `STATUS_REVOKED` after a long pause.** A
-self-custody agent's own status list (it signs its delegation hops) lapses
+self-custody agent's own status list (it signs the hand-offs it starts) lapses
 after the API's status-list lifetime unless the agent re-signs it; the demos
 re-sign before each call, but a stack left for days may still hold stale
 state. Reset it:
@@ -133,42 +133,49 @@ pnpm example:delegation-demo
 
 None needs an LLM or Docker. Each registers a service, creates self-custody
 agents (`POST /v1/agents`) and runs `helix init` for them, so every agent's key
-is generated locally and only its public half reaches helixid. Each root hop
-(`POST /v1/grants`) roots an agent's authority over the service; the agent signs
-a KYA-OS request proof for each tool call with its own key, and the service
-accepts only an L3 verdict (live status reads). Until the KYA-OS SDKs are
-published they run against the local SDK checkouts, as `framework-middleware`
-does.
+is generated locally and only its public half reaches helixid. Helix signs no
+link of a chain: in these scripts one agent hands work to another with a link
+it signs itself (`kyaos.handOff`), and Helix keeps a copy and hosts the link's
+revocation entry on that agent's own status list. The calling agent signs a
+KYA-OS request proof for each tool call with its own key, carrying that chain,
+and the service accepts only an L3 verdict (live status reads). Until the
+KYA-OS SDKs are published they run against the local SDK checkouts, as
+`framework-middleware` does.
 
-- [`request-proof.ts`](./request-proof.ts): one call verified through
-  `POST /v1/verify`, then the refusals a verifier must make: an action the
+- [`request-proof.ts`](./request-proof.ts): a dispatcher agent hands a catalog
+  agent the work; one call verified through `POST /v1/verify`, then the refusals a verifier must make: an action the
   chain does not allow (`action_not_delegated`) and the same proof again
   (`nonce_replayed`). Then cached against live status: the same kind of call,
   each with a fresh proof, verified from the status cache (no `liveStatus`:
   level L2, which the L3 policy refuses) and with a live read
-  (`liveStatus: true`: L3, accepted). Last, a call after the root hop was
-  revoked (`status_revoked`).
+  (`liveStatus: true`: L3, accepted). Last, the dispatcher revokes its
+  hand-off (a revocation request it signs, then its own list re-signed) and
+  the next call is refused (`status_revoked`).
 - [`self-verify.ts`](./self-verify.ts): the service runs every check itself,
   in-process, with `createLocalVerifier` (`@helixid/mcp-middleware`): it reads
   the agent's DID document, keys and card from where they are published, then
   shows each check refusing on purpose (request hash, audience, nonce,
-  attenuation, a cached status read held to L2, a revoked hop).
-- [`revocation-check.ts`](./revocation-check.ts): the agent's identity
-  credential revoked (`POST /v1/vcs/:id/revoke`, the bit set on the status
-  list, the next call refused `status_revoked`), its renewal refused, a
-  replacement agent enrolled, and that agent's credential renewed before it
-  expires (`POST /v1/vcs/:id/renew`).
+  attenuation, a cached status read held to L2, a revoked hand-off).
+- [`revocation-check.ts`](./revocation-check.ts): the agent's base visa for
+  the scope revoked (`POST /v1/vcs/:id/revoke`, the bit set on the status
+  list; the next call is refused, as the agent no longer holds the scope), a
+  replacement agent enrolled, and renewing its base visa refused
+  (`POST /v1/vcs/:id/renew` answers `VALIDATION_ERROR`: a base visa is
+  re-issued by its issuer, never renewed). Revoking a whole agent is
+  `POST /v1/agents/:did/revoke`.
 - [`delegation-demo.ts`](./delegation-demo.ts): agent-to-agent delegation. The
-  planner signs a hop to a research agent with its own key, narrowed to one
-  scope, and publishes its own signed status list; the research agent is
-  accepted for that scope, refused for the one the planner kept, and a hop
-  wider than its parent is refused (`attenuation_violation`).
+  planner starts a hand-off to a research agent, signed with its own key and
+  narrowed to one scope; the research agent is accepted for that scope and
+  refused for the one the planner kept. A hand-off of a scope the planner does
+  not hold is refused (`starting_agent_unauthorized`), and when the research
+  agent passes the chain on asking for more than it was given, Helix refuses
+  to keep that link.
 
 ## Real Framework Middleware
 
 [`framework-middleware`](./framework-middleware) shows the real LangChain and
-MCP adapters on KYA-OS: a self-custody agent enrolled with `helix init`, a
-request proof on every MCP request (`HelixIDToolWrapper` /
+MCP adapters on KYA-OS: a self-custody agent enrolled with `helix init` that
+calls on its own credential (no chain), a request proof on every MCP request (`HelixIDToolWrapper` /
 `kyaos.withRequestProof`), and `helixidMCPMiddleware` verifying it in-process.
 Until the KYA-OS SDKs are published it runs against the local SDK checkouts;
 see its README.

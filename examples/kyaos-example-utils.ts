@@ -5,13 +5,21 @@
 //    http://www.apache.org/licenses/LICENSE-2.0
 //
 // What the KYA-OS example scripts share: calls to a local helixid, a service,
-// a self-custody agent made with `helix init`, its root hop, and a request
-// proof signed with the agent's own key. Not an example of its own.
+// a self-custody agent made with `helix init`, a hand-off one agent signs to
+// another (the chain a call carries), and a request proof signed with the
+// agent's own key. Not an example of its own.
+//
+// Helix signs no link of a chain. A chain starts either with a user's consent
+// (the user's own key signs one grant on Helix's consent page) or, as in these
+// scripts, with a hand-off an agent signs itself in its SDK
+// (`kyaos.handOff`); Helix keeps a copy and hosts the link's revocation entry
+// on the agent's own status list.
 
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { helixInit, kyaos } from '@helixid/sdk-js';
+import { base58btcEncode, helixInit, kyaos } from '@helixid/sdk-js';
 
 export const API = (process.env.HELIX_API_URL ?? process.env.API_BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 export const ADMIN_API_KEY = process.env.HELIX_ADMIN_API_KEY;
@@ -21,17 +29,18 @@ export interface Hop {
   id: string;
   issuer: string;
   '@context'?: unknown;
-  credentialSubject: { invoker: string; invocationTarget: string; allowedAction: string[]; parentCapability?: string };
+  credentialSubject: { invoker: string; invocationTarget: string; allowedAction: string[]; parentCapability?: string; onBehalfOf?: string; issuerType?: string };
+  credentialStatus?: { statusListCredential?: string; statusListIndex?: string };
   [key: string]: unknown;
 }
 
 /** What `POST /v1/verify` (and the in-process verifier) answers. */
 export interface Verdict {
   ok: boolean;
-  level?: string;
-  agentDid?: string;
-  effectiveScopes?: string[];
-  reasons?: string[];
+  level?: string | undefined;
+  agentDid?: string | undefined;
+  effectiveScopes?: string[] | undefined;
+  reasons?: string[] | undefined;
 }
 
 export interface Agent {
@@ -109,11 +118,51 @@ export async function cardOf(did: string): Promise<{ responsibleParty?: string; 
   return call('GET', cardPath(did), undefined, false);
 }
 
-/** Roots the agent's authority over the service (`POST /v1/grants`): the first hop of its chain, issued by its responsible party. */
-export async function rootHop(agentDid: string, serviceDid: string, allowedAction: string[]): Promise<Hop> {
-  const card = await cardOf(agentDid);
-  const root = await call<{ hop: Hop }>('POST', '/v1/grants', { issuer: card.responsibleParty, invoker: agentDid, invocationTarget: serviceDid, allowedAction });
-  return root.hop;
+/**
+ * `from` starts a hand-off to `invoker` at the service (`kyaos.handOff`): it
+ * takes an entry on its own status list, signs the first link of a chain with
+ * its own key, signs its own list, and hands Helix the copy. The chain is
+ * that one link; the service checks that `from` holds every scope it hands on.
+ */
+export async function startHandOff(from: Agent, invoker: string, serviceDid: string, scopes: string[]): Promise<Hop[]> {
+  const handed = await kyaos.handOff({ helixUrl: API, signer: from.signer, invoker, scopes, serviceDid });
+  return handed.chain as unknown as Hop[];
+}
+
+/** `from`, the invoker of the last link of `chain`, passes it on to `invoker` with `scopes`: one more link, signed by `from`. */
+export async function passOn(from: Agent, chain: Hop[], invoker: string, scopes: string[]): Promise<Hop[]> {
+  const handed = await kyaos.handOff({ helixUrl: API, signer: from.signer, invoker, scopes, chain: chain as unknown as kyaos.verifier.SignedDelegationHop[] });
+  return handed.chain as unknown as Hop[];
+}
+
+/** An eddsa-jcs-2022 Data Integrity proof by `signer`, the document's issuer: how a self-custody issuer signs its own status list. */
+async function signDataIntegrity(document: Record<string, unknown>, signer: kyaos.Signer): Promise<Record<string, unknown>> {
+  const unsecured = Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'proof'));
+  const proof = {
+    type: 'DataIntegrityProof',
+    cryptosuite: 'eddsa-jcs-2022',
+    created: new Date().toISOString(),
+    verificationMethod: `${signer.did}#${signer.kid.replace(/^#/, '')}`,
+    proofPurpose: 'assertionMethod',
+  };
+  const options = { ...proof, ...(unsecured['@context'] === undefined ? {} : { '@context': unsecured['@context'] }) };
+  const signature = await signer.sign(kyaos.verifier.hashData(options, unsecured));
+  return { ...unsecured, proof: { ...proof, proofValue: `z${base58btcEncode(signature)}` } };
+}
+
+/**
+ * `agent` revokes a link it signed: a revocation request it signs itself
+ * (`POST /v1/revocations`, no API key), then it re-signs its own status list
+ * so the flipped bit is served (Helix serves nothing for the list until then).
+ */
+export async function revokeOwnLink(agent: Agent, link: Hop): Promise<void> {
+  const claims = { iss: agent.did, credentialId: link.id, iat: Math.floor(Date.now() / 1000), jti: `urn:uuid:${randomUUID()}`, aud: `${API}/v1/revocations` };
+  const request = await kyaos.signJws(claims, agent.signer, { header: { typ: 'kya-os-revocation+jwt' } });
+  await call('POST', '/v1/revocations', { request }, false);
+  const listId = String(link.credentialStatus?.statusListCredential ?? '').split('/').pop();
+  if (!listId) throw new Error(`link ${link.id} names no status list`);
+  const unsigned = await call<Record<string, unknown>>('GET', `/v1/status-list/${listId}/unsigned`, undefined, false);
+  await call('PUT', `/v1/status-list/${listId}`, await signDataIntegrity(unsigned, agent.signer), false);
 }
 
 /** The agent signs one `tools/call` with its own key (story C-C), carrying `chain`, for `audience`. */

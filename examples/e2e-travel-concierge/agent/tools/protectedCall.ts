@@ -1,11 +1,13 @@
-// The single choke point where a tool call is signed (KYA-OS stories C-C,
-// F-2). The selected persona signs a request proof with its own key (self
-// custody, locally) naming the service as audience, and carries the chain it
-// holds there: the root hop its responsible party issued, or that root plus
-// the hop a delegating agent signed. The MCP server verifies both in-process.
-// No chain: the agent proves who it is, with no authority at the service.
+// The single choke point where a tool call is signed. The selected persona
+// signs a request proof with its own key (self custody, locally) naming the
+// service as audience. On its own credential it carries no chain: the service
+// grants what its card attests. When another agent handed work to it, it
+// carries that hand-off, and the service grants what the hand-off allows,
+// within its own card and the starting agent's. The MCP server verifies all
+// of it in-process.
 import { kyaos } from '@helixid/sdk-js';
 import { sendMcpCall } from '../mcpClient.js';
+import { handOffTo } from '../../personas/handOffs.js';
 import { getPersona } from '../../personas/store.js';
 import { publishOwnStatusList, signerOf } from '../../personas/keys.js';
 import { loadService } from '../../service/identity.js';
@@ -24,14 +26,13 @@ export async function callProtectedTool(
   input: Record<string, unknown>,
 ): Promise<ProtectedResult> {
   const service = await loadService();
-  // A hop a self-custody agent delegated is read against that agent's own list, which it keeps signed.
-  for (const hop of persona.chain?.slice(1) ?? []) {
-    const delegator = persona.delegatedFromPersonaId ? getPersona(persona.delegatedFromPersonaId) : undefined;
-    if (delegator && delegator.agentDid === hop.issuer) await publishOwnStatusList(delegator);
-  }
+  const handOff = handOffTo(persona.id);
+  // The link the starting agent signed is read against its own list, which it keeps signed.
+  const starter = handOff ? getPersona(handOff.fromPersonaId) : undefined;
+  if (handOff && starter) await publishOwnStatusList(starter, handOff.statusList);
   const call = await kyaos.withRequestProof({ method: 'tools/call', params: { name: toolName, arguments: input } }, await signerOf(persona), {
     audience: service.did,
-    ...(persona.chain && persona.chain.length > 0 ? { chain: persona.chain } : {}),
+    ...(handOff ? { chain: handOff.chain } : {}),
   });
   const result = await sendMcpCall(call as { method: string; params: Record<string, unknown> });
   // Surface the real result (success or the real refusal) so the model reports
