@@ -1,8 +1,8 @@
-// The SP's KYA-OS gate (stories F-2, C-C, L3-E, L3-H), one per SP.
+// The SP's KYA-OS gate, one per SP.
 //
 // Every tools/call carries a request proof the agent signed and, once the
-// user consented, its delegation chain: the root hop the user's own did:key
-// signed on Helix's consent page. The SP verifies both in-process with
+// user consented, the grant: the one link the user's own did:key signed on
+// Helix's consent page, valid for as long as the user chose there. The SP verifies both in-process with
 // @helixid/mcp-middleware's local verifier (no call to Helix: the cross-border
 // rule). A call without the user's authority gets the signed
 // needs_authorization challenge, whose authorizationUrl is Helix's consent
@@ -37,9 +37,8 @@ export interface GateOptions {
   displayName: string;
   /** The scopes this SP offers: effective scopes are intersected with it. */
   catalog: readonly string[];
-  /** How long a user's consent lasts, and each hop inside it (renewed by the agent without a click). */
+  /** The longest a user may allow the agent here; the user picks this or less on the consent page. */
   windowSeconds: number;
-  hopLifetimeSeconds: number;
   /** Local runs: DID documents, cards and status lists on loopback http. */
   allowLoopbackHttp: boolean;
 }
@@ -74,7 +73,6 @@ export async function createGate(options: GateOptions): Promise<Gate> {
     serviceDid: options.serviceDid,
     signer,
     windowSeconds: options.windowSeconds,
-    hopLifetimeSeconds: options.hopLifetimeSeconds,
     display: { serviceName: options.displayName },
   });
   const needsAuthorization = createNeedsAuthorization({
@@ -95,8 +93,9 @@ export async function createGate(options: GateOptions): Promise<Gate> {
     });
     if (result === undefined) return { ok: false, code: 'proof_missing', message: 'the call carries no request proof' };
     if (!result.ok || result.agentDid === undefined) return { ok: false, code: result.reasons[0] ?? 'refused', message: result.messages.join('; ') };
-    const root = result.chainSummary.responsibleParty;
-    return { ok: true, agentDid: result.agentDid, userDid: root?.startsWith('did:key:') ? root : undefined, scopes: result.effectiveScopes, level: result.level };
+    // The user the grant acts for: the did:key that signed it.
+    const user = result.chainSummary.startedBy === 'user' ? result.chainSummary.onBehalfOf : undefined;
+    return { ok: true, agentDid: result.agentDid, userDid: user, scopes: result.effectiveScopes, level: result.level };
   };
 
   const challenge: Gate['challenge'] = async (input) => {

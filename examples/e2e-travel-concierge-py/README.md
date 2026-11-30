@@ -11,8 +11,11 @@ A port of [`../e2e-travel-concierge`](../e2e-travel-concierge) that drives the
 same flow through [`helixid-sdk-py`](https://github.com/helixid/helix-sdk-py)
 instead of the JavaScript SDK. Same assertion, same trust model — a
 self-custody LLM agent signs every tool call with its own key, and the MCP tool
-refuses to run until the request proof and the delegation chain the agent
-carries verify, in-process (KYA-OS).
+refuses to run until the request proof (and any hand-off the agent carries)
+verifies, in-process (KYA-OS). Each agent acts on its own credential, the scopes
+its card attests; a chain appears only when one agent hands work to another
+(`helix_sdk.hand_off.hand_off`), and it is held in the agent's memory, never in a
+file.
 
 Ports are offset so this demo can run **side by side** with the TypeScript one.
 
@@ -45,15 +48,15 @@ Reset to a clean slate: `docker compose down -v`.
 ## What to try
 
 The chat has four guided use cases. All four hit the *same* MCP server and the
-*same* `search_flights` / `book_flight` tools — only the agent's card and chain
-change.
+*same* `search_flights` / `book_flight` tools — only the agent's card, and the
+hand-off it carries in use case 4, change.
 
 | Use case | Persona state | Expected |
 |---|---|---|
-| 1 — Full-access agent | Concierge is attested for `read:catalog` + `write:orders`; its chain allows both | Booking succeeds |
+| 1 — Full-access agent | Concierge is attested for `read:catalog` + `write:orders` and acts on its own credential (no chain) | Booking succeeds |
 | 2 — Read-only agent | An agent onboarded at runtime (its key generated here) is attested for `read:catalog` only | Search succeeds; booking refused (`INSUFFICIENT_SCOPE`) |
-| 3 — Revoked agent | Concierge's identity credential and root hop revoked through the live API | Call refused (`STATUS_REVOKED`) |
-| 4 — Delegated agent | Research has no authority of its own, then carries a hop Planner signed with its own key allowing `read:catalog` | Delegated search succeeds; booking refused (`INSUFFICIENT_SCOPE`) |
+| 3 — Revoked agent | Concierge's identity credential revoked through the live API | Call refused (`STATUS_REVOKED`) |
+| 4 — Delegated agent | Research carries a hand-off Planner signed with its own key allowing `read:catalog`; it acts for Planner | Search through the hand-off succeeds; booking refused (`INSUFFICIENT_SCOPE`) |
 
 Start with use case 1 and **Book flight BA249 for Ada Lovelace**. The MCP server
 log shows the `GRANTED` decision; **Console → Audit** shows the agents'

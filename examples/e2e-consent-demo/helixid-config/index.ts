@@ -108,7 +108,7 @@ export const SPS: SpDefinition[] = [AIRLINE, HOTEL];
  * enrollment. The user's consent never widens this: the consent screen offers
  * only these scopes ∩ the SP's catalog, and verification intersects the chain
  * with them (`effectiveScopes`), so the agent VC is the upper bound and the
- * root hop the user signed is the per-SP consent within it.
+ * grant the user signed is the per-SP consent within it.
  */
 export const AGENT_PRIVILEGE_SCOPES: string[] = [
   SCOPES.BOOK_FLIGHTS,
@@ -131,14 +131,13 @@ export const env = {
   helixApiUrl: (process.env['HELIX_API_URL'] ?? 'http://localhost:3000').replace(/\/+$/, ''),
   /** The operator's admin key: the seeder enrolls both SPs and the agent with it. */
   adminApiKey: process.env['HELIX_ADMIN_API_KEY'] ?? 'dev-admin-key-change-in-production',
-  /** Identity directory: each SP's DID with its own signing key, the agent's
-   * DID with its own signing key, and the agent's consent hops (demo only: keep
-   * real keys in a secret store or KMS). */
+  /** Identity directory: each SP's DID with its own signing key, and the
+   * agent's DID with its own signing key (demo only: keep real keys in a
+   * secret store or KMS). The agent's grants are held in memory, never here. */
   walletsDir: process.env['WALLETS_DIR'] ?? new URL('../.data/wallets', import.meta.url).pathname,
   agentPort: Number(process.env['AGENT_PORT'] ?? 4100),
-  /** How long a user's consent lasts (default 30 days), and each hop inside it (default 1 h, renewed without a click). */
+  /** The longest a user may allow the agent at an SP (default 30 days); the user picks this or less on the consent page. */
   consentWindowSeconds: Number(process.env['CONSENT_WINDOW_SECONDS'] ?? 30 * 24 * 3600),
-  consentHopLifetimeSeconds: Number(process.env['CONSENT_HOP_LIFETIME_SECONDS'] ?? 3600),
   airlineUrl: process.env['AIRLINE_URL'] ?? `http://${process.env['DEMO_HOST'] ?? 'localhost'}:${AIRLINE.port}`,
   hotelUrl: process.env['HOTEL_URL'] ?? `http://${process.env['DEMO_HOST'] ?? 'localhost'}:${HOTEL.port}`,
   llmProvider: (process.env['LLM_PROVIDER'] ?? 'gemini') as 'gemini' | 'openai' | 'anthropic',
@@ -155,7 +154,7 @@ export const env = {
 /** Local runs against a loopback API read DID documents, cards and status lists over http. */
 export const allowLoopbackHttp = /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(env.helixApiUrl);
 
-/** Where the seeder writes the agent's identity: its DID, kid, and signing-key.env (helix init's output). */
+/** Where the seeder writes the agent's identity: helix init's output, with signing-key.env (HELIX_AGENT_DID and HELIX_SIGNING_KEY). */
 export function agentDir(walletsDir: string): string {
   return `${walletsDir}/travel-planner`;
 }

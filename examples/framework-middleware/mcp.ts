@@ -5,10 +5,11 @@
 //    http://www.apache.org/licenses/LICENSE-2.0
 //
 // The MCP gate (@helixid/mcp-middleware) on its own: an agent signs an MCP
-// tools/call with kyaos.withRequestProof (its own key, its chain in
-// params._meta); the server's helixidMCPMiddleware verifies it in-process
-// (story F-2: DID documents, cards and status lists read from their
-// publishers) and lets it through, or refuses it with the verifier's reason.
+// tools/call with kyaos.withRequestProof (its own key, the proof in
+// params._meta; no chain: it calls on its own credential); the server's
+// helixidMCPMiddleware verifies it in-process (DID documents, cards and
+// status lists read from their publishers) and lets it through, or refuses
+// it with the verifier's reason.
 
 import 'dotenv/config';
 import { kyaos } from '@helixid/sdk-js';
@@ -29,7 +30,7 @@ async function main(): Promise<void> {
     params: { name: string; arguments: Record<string, unknown>; _meta: Record<string, unknown> };
   }
   const sign = async (name: string, args: Record<string, unknown>): Promise<SignedCall> =>
-    (await kyaos.withRequestProof({ name, arguments: args }, signer, { audience: identity.serviceDid, chain: identity.chain })) as SignedCall;
+    (await kyaos.withRequestProof({ name, arguments: args }, signer, { audience: identity.serviceDid })) as SignedCall;
 
   const lookup = await sign('orders.lookup', { orderId: 'ORD-1001' });
   const caller = await gate.authorize({ name: lookup.params.name, input: lookup.params.arguments, _meta: lookup.params._meta, request: lookup });

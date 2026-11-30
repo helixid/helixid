@@ -20,7 +20,6 @@ def serve_sp(definition: SpDefinition, env: Env = default_env) -> None:
         display_name=definition.display_name,
         catalog=[entry.scope for entry in definition.scope_catalog],
         window_seconds=env.consent_window_seconds,
-        hop_lifetime_seconds=env.consent_hop_lifetime_seconds,
         allow_loopback_http=allow_loopback_http,
     )
     app, _counters = create_sp_app(

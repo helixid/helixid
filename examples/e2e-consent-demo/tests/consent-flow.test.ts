@@ -1,11 +1,12 @@
-// The 5-step consent demo flow on KYA-OS (story L3-H), end to end against a
-// real helix-api and both SP servers: the consent page is Helix's, the root
-// hop of the agent's chain is signed by the user's own pairwise did:key, and
-// the second booking at the same SP carries that hop without asking again.
+// The 5-step consent demo flow, end to end against a real helix-api and both
+// SP servers: the consent page is Helix's, the grant is signed by the user's
+// own pairwise did:key, and the second booking at the same SP carries that
+// grant, held in memory, without asking again.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConsentFlowError, kyaos } from '@helixid/sdk-js';
 import { callSpTool, completeConsent, type ConsentPrompt } from '../agent/consentAwareCall.js';
+import { DEMO_SERVICE_USER } from '../helixid-config/index.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -46,9 +47,10 @@ describe('the 5-step flow', () => {
     expect(data['bookedBy']).toBe(h.agentDid);
     expect(data['onBehalfOf']).toMatch(/^did:key:z6Mk/);
     airlineUser = data['onBehalfOf']!;
-    const stored = await h.consents.get(h.airline.serviceDid);
-    expect(stored?.hop['issuer']).toBe(airlineUser);
-    expect((stored?.hop['credentialSubject'] as { allowedAction: string[] }).allowedAction).toEqual(['book:flights']);
+    const held = h.grantAt(h.airline);
+    expect(held?.issuer).toBe(airlineUser);
+    expect(held?.credentialSubject.allowedAction).toEqual(['book:flights']);
+    expect(held?.credentialSubject['issuerType']).toBe('user');
   });
 
   it('step 4: the Hotel SP is independent — its own challenge, its own consent, a different did:key', async () => {
@@ -60,33 +62,33 @@ describe('the 5-step flow', () => {
     expect(hotelUser).toMatch(/^did:key:/);
     expect(hotelUser).not.toBe(airlineUser);
     // The Airline's consent is untouched.
-    expect((await h.consents.get(h.airline.serviceDid))?.hop['issuer']).toBe(airlineUser);
+    expect(h.grantAt(h.airline)?.issuer).toBe(airlineUser);
   });
 
-  it('step 5: the second Airline booking carries the stored hop — no challenge, no new consent', async () => {
+  it('step 5: the second Airline booking carries the grant held in memory — no challenge, no new consent', async () => {
     const challengesBefore = h.airline.spApp.counters.consentRequired;
-    const hopBefore = (await h.consents.get(h.airline.serviceDid))?.hop['id'];
+    const grantBefore = h.grantAt(h.airline)?.id;
     const result = await callSpTool(h.callOptions(h.airline, 'book_flight', { flightId: 'HA202' }));
     expect(result.status, JSON.stringify(result)).toBe('ok');
     expect((result as { consentReused: boolean }).consentReused).toBe(true);
     expect(h.airline.spApp.counters.consentRequired).toBe(challengesBefore);
-    expect((await h.consents.get(h.airline.serviceDid))?.hop['id']).toBe(hopBefore);
+    expect(h.grantAt(h.airline)?.id).toBe(grantBefore);
   });
 });
 
 describe('consent is refused and isolated', () => {
   it('declining on the consent page: the agent is told so and books nothing', async () => {
-    await h.consents.drop(h.hotel.serviceDid);
+    h.grants.drop({ serviceDid: h.hotel.serviceDid, user: DEMO_SERVICE_USER });
     const prompt = await askConsent(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' });
     await h.decide(prompt.authorizationUrl, 'deny');
     const failure = await completeConsent(h.callOptions(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' }), prompt).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ConsentFlowError);
     expect((failure as ConsentFlowError).reason).toBe(kyaos.consent.ConsentReasons.NOT_APPROVED);
-    expect(await h.consents.get(h.hotel.serviceDid)).toBeUndefined();
+    expect(h.grantAt(h.hotel)).toBeUndefined();
   });
 
-  it("the Airline's hop is no authority at the Hotel: the Hotel challenges instead of booking", async () => {
-    const airlineHop = (await h.consents.get(h.airline.serviceDid))!.hop;
+  it("the Airline's grant is no authority at the Hotel: the Hotel challenges instead of booking", async () => {
+    const airlineHop = h.grantAt(h.airline)!;
     const call = await kyaos.withRequestProof(
       { method: 'tools/call', params: { name: 'book_hotel', arguments: { hotelId: 'HS-DEL-3' }, _meta: { 'org.helixid/service-user': 'ada' } } },
       h.signer,

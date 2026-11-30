@@ -2,17 +2,20 @@
 // search_flights (needs read:catalog) and book_flight (needs write:orders).
 //
 // The only thing standing between an inbound tool call and the action is the
-// service's KYA-OS check (stories C-C, F-2), done here, in-process, with
+// service's KYA-OS check, done here, in-process, with
 // @helixid/mcp-middleware's local verifier:
 //   1. the agent's request proof: signed by the key its DID document lists,
 //      for this service (audience), fresh, each nonce once;
 //   2. its Entity Card: the capabilities its credentials attest, and its
 //      revocation entry, read live from HelixID's status list;
-//   3. the delegation chain it carries: every hop's signature and status
-//      (live), rooted in the agent's responsible party, narrowing at each link;
-//   4. the tool's scope among the effective scopes (attestations ∩ chain ∩
-//      this service's catalog).
-// No proof, a bad one, a revoked agent or hop, or the wrong scope, and the tool
+//   3. the chain it carries, if another agent handed work to it: every
+//      link's signature and status (live), each link saying who it acts for,
+//      narrowing at each link, and the agent that started it not revoked and
+//      holding every scope it handed on. Without a chain the agent acts on
+//      its own credential (the local verifier allows that by default);
+//   4. the tool's scope among the effective scopes (attestations ∩ chain, if
+//      any ∩ this service's catalog).
+// No proof, a bad one, a revoked agent or link, or the wrong scope, and the tool
 // never runs. No call to HelixID per request beyond the public documents and
 // status lists it publishes. Every answer carries this service's response
 // proof, signed with its own key.

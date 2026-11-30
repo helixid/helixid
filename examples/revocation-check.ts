@@ -5,17 +5,19 @@
 //    http://www.apache.org/licenses/LICENSE-2.0
 //
 // Revocation against renewal of an agent's identity credential, the one its
-// card stands on (KYA-OS stories F-1 and L3-C):
+// card stands on:
 //
-//   1. setup: a service, a self-custody agent (`helix init`), its root hop,
-//      and one accepted call;
+//   1. setup: a service, two self-custody agents (`helix init`): a dispatcher
+//      and the catalog agent; the dispatcher hands the catalog agent the work
+//      (a hand-off it signs itself, the chain the agent carries), and one
+//      accepted call;
 //   2. revoke the identity credential (POST /v1/vcs/:id/revoke): helixid
 //      flips its bit on the issuer's status list, with the agent's capability
 //      attestations; the status reads `revoked`, and the next call is refused
 //      `status_revoked` by the service, which reads the list live;
 //   3. revocation is final: renewing the revoked credential is refused;
-//   4. a replacement agent is enrolled and rooted, and its calls pass; the old
-//      agent stays revoked;
+//   4. a replacement agent is enrolled and the dispatcher hands it the work,
+//      and its calls pass; the old agent stays revoked;
 //   5. the replacement's identity credential is renewed before it expires
 //      (POST /v1/vcs/:id/renew): a new credential replaces the old one, and
 //      its calls still pass.
@@ -35,10 +37,10 @@ import {
   fail,
   finish,
   requireAdminKey,
-  rootHop,
   runSuffix,
   show,
   signCall,
+  startHandOff,
   type Agent,
   type Hop,
   type Verdict,
@@ -66,10 +68,11 @@ async function main(): Promise<void> {
   requireAdminKey();
   const suffix = runSuffix();
 
-  console.log('[1] setup: a service, a self-custody agent, its root hop...');
+  console.log('[1] setup: a service, a dispatcher and a catalog agent, the hand-off between them...');
   const service = await createService(`catalog-${suffix}`, [SCOPE]);
+  const dispatcher = await createSelfCustodyAgent(`dispatcher-${suffix}`, [SCOPE]);
   const agent = await createSelfCustodyAgent(`catalog-agent-${suffix}`, [SCOPE]);
-  const chain: Hop[] = [await rootHop(agent.did, service.did, [SCOPE])];
+  const chain: Hop[] = await startHandOff(dispatcher, agent.did, service.did, [SCOPE]);
   const callAs = async (who: Agent, whoseChain: Hop[]): Promise<Verdict> => {
     const signed = await signCall(who.signer, service.did, whoseChain);
     return call<Verdict>('POST', '/v1/verify', { proof: signed.proof, request: signed.request, chain: whoseChain, expectedAudience: service.did, action: SCOPE, liveStatus: true }, false);
@@ -97,7 +100,7 @@ async function main(): Promise<void> {
 
   console.log('[4] enrolling a replacement agent...');
   const replacement = await createSelfCustodyAgent(`catalog-agent-${suffix}-2`, [SCOPE]);
-  const replacementChain: Hop[] = [await rootHop(replacement.did, service.did, [SCOPE])];
+  const replacementChain: Hop[] = await startHandOff(dispatcher, replacement.did, service.did, [SCOPE]);
   const replaced = await callAs(replacement, replacementChain);
   show('the replacement agent', replaced);
   const oldAgain = await callAs(agent, chain);

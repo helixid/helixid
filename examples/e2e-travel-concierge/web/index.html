@@ -112,13 +112,13 @@
           </button>
           <button class="tab" id="tab-delegated" type="button" role="tab" aria-selected="false" aria-controls="panel-delegated" data-tab="delegated">
             <strong>Use case 4 — Delegated agent</strong>
-            <span>Planner delegates read-only authority.</span>
+            <span>Planner hands off read-only access.</span>
           </button>
         </div>
         <div class="tab-panel" id="panel-full" role="tabpanel" aria-labelledby="tab-full">
           <p>Select Concierge Agent and ask it to book. It is attested for both
-            <code>read:catalog</code> and <code>write:orders</code>, and its
-            chain at the service allows both.</p>
+            <code>read:catalog</code> and <code>write:orders</code>, and it acts
+            on its own credential: no chain, the service grants what its card attests.</p>
           <div class="tab-actions">
             <button class="mini" type="button" data-fill="Book flight BA249 for Ada Lovelace">Fill booking prompt</button>
           </div>
@@ -136,8 +136,8 @@
           <div class="expected">Expected: search succeeds; booking is refused for missing <code>write:orders</code>.</div>
         </div>
         <div class="tab-panel" id="panel-revoked" role="tabpanel" aria-labelledby="tab-revoked" hidden>
-          <p>Select Concierge Agent, revoke it (its identity credential and the
-            root hop of its chain), then ask it to book again. It still signs a
+          <p>Select Concierge Agent, revoke it (its identity credential), then
+            ask it to book again. It still signs a
             request proof, but the service refuses the call: the status lists now
             mark it revoked.</p>
           <div class="tab-actions">
@@ -148,9 +148,9 @@
           <div class="expected">Expected: retry is refused (<code>STATUS_REVOKED</code>).</div>
         </div>
         <div class="tab-panel" id="panel-delegated" role="tabpanel" aria-labelledby="tab-delegated" hidden>
-          <p>Create a full-access Planner Agent and a Research Agent with no
-            authority of its own, then Planner signs a hop delegating only
-            <code>read:catalog</code> to Research.</p>
+          <p>Create a Planner Agent and a Research Agent, then Planner signs a
+            hand-off giving Research only <code>read:catalog</code>. Carrying it,
+            Research acts for Planner, within what the hand-off allows.</p>
           <div class="tab-actions">
             <button class="mini" id="scenario-delegation-setup" type="button">Create demo agents</button>
             <button class="mini" id="scenario-delegate" type="button">Delegate read access</button>
@@ -158,13 +158,13 @@
             <button class="mini" type="button" data-fill="Search flights from Mumbai to London">Fill search prompt</button>
             <button class="mini" type="button" data-fill="Book flight BA249 for Ada Lovelace">Fill booking prompt</button>
           </div>
-          <div class="expected">Expected: delegated search succeeds; delegated booking is refused for missing <code>write:orders</code>.</div>
+          <div class="expected">Expected: search through the hand-off succeeds; booking through it is refused for missing <code>write:orders</code>.</div>
         </div>
       </section>
       <section class="section">
         <h1>Travel Concierge</h1>
         <p class="sub">
-          LLM agents that act only when their own signed request and delegation chain verify. Switch
+          LLM agents that act only when their own signed request (and any hand-off they carry) verifies. Switch
           the acting agent below and watch
           <a href="http://localhost:8080" target="_blank" rel="noreferrer" style="color:#58a6ff">Console → Audit</a>.
         </p>
@@ -350,7 +350,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
           status.remove();
-          add('bot', 'Revoked ' + persona.displayName + ': credential ' + data.vcId + ' and the root hop of its chain. Try the same booking now; the service should refuse it.');
+          add('bot', 'Revoked ' + persona.displayName + ': credential ' + data.vcId + '. Try the same booking now; the service should refuse it.');
         } catch (e) {
           status.remove();
           add('bot', 'Revocation failed: ' + e.message);
@@ -371,7 +371,7 @@
           if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
           await loadPersonas();
           status.remove();
-          add('bot', 'Created delegation demo agents: Planner Agent may search and book; Research Agent is attested for both but has no authority of its own.');
+          add('bot', 'Created delegation demo agents: Planner Agent and Research Agent, both attested to search and book. Next, Planner hands Research read access only.');
         } catch (e) {
           status.remove();
           add('bot', 'Delegation setup failed: ' + e.message);
@@ -382,7 +382,7 @@
 
       async function delegateToResearchAgent() {
         scenarioDelegate.disabled = true;
-        const status = add('meta', 'Delegating read access from Planner Agent to Research Agent…');
+        const status = add('meta', 'Planner Agent hands read access to Research Agent…');
         try {
           const res = await fetch('/delegate-agent', {
             method: 'POST',
@@ -399,7 +399,7 @@
           personaSel.value = 'delegation-research';
           renderScopes();
           status.remove();
-          add('bot', 'Planner Agent signed a hop delegating read:catalog to Research Agent. Research Agent is selected and carries the chain.');
+          add('bot', 'Planner Agent signed a hand-off giving read:catalog to Research Agent. Research Agent is selected and carries it.');
         } catch (e) {
           status.remove();
           add('bot', 'Delegation failed: ' + e.message);

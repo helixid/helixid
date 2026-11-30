@@ -6,8 +6,8 @@
 //
 // The LangChain adapter (@helixid/langchain): HelixIDToolWrapper wraps a
 // tool so every MCP request it sends is signed with the agent's own key, a
-// fresh KYA-OS request proof bound to that request and service, with the
-// agent's delegation chain attached (story C-C). The tool never sees the key;
+// fresh KYA-OS request proof bound to that request and service. The agent
+// calls on its own credential, so no chain is attached. The tool never sees the key;
 // the model never sees the proof. On the other side, the MCP server's gate
 // (@helixid/mcp-middleware) verifies it in-process.
 
@@ -40,10 +40,10 @@ async function main(): Promise<void> {
     },
   };
   const signer = await agentSigner(identity);
-  const wrapped = HelixIDToolWrapper(ordersTool, { signer, audience: identity.serviceDid, chain: identity.chain });
+  const wrapped = HelixIDToolWrapper(ordersTool, { signer, audience: identity.serviceDid });
   logStep('LangChain', `Wrapped tool completed: ${String(await wrapped._call({ orderId: 'ORD-1001' }))}.`);
 
-  // The same agent asking for a tool its chain does not cover is refused at the gate.
+  // The same agent asking for a tool its card does not attest is refused at the gate.
   const inventoryTool: StructuredToolLike = {
     name: 'inventory.adjust',
     async _call(input: unknown): Promise<string> {
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     },
   };
   try {
-    await HelixIDToolWrapper(inventoryTool, { signer, audience: identity.serviceDid, chain: identity.chain })._call({ sku: 'SKU-1001', delta: -1 });
+    await HelixIDToolWrapper(inventoryTool, { signer, audience: identity.serviceDid })._call({ sku: 'SKU-1001', delta: -1 });
     logStep('LangChain', 'inventory.adjust: UNEXPECTEDLY allowed');
     process.exitCode = 1;
   } catch (error: unknown) {

@@ -36,7 +36,6 @@ x-python-env: &python-env
   AIRLINE_PORT: "4201"
   HOTEL_PORT: "4202"
   CONSENT_WINDOW_SECONDS: ${CONSENT_WINDOW_SECONDS:-2592000}
-  CONSENT_HOP_LIFETIME_SECONDS: ${CONSENT_HOP_LIFETIME_SECONDS:-3600}
 
 services:
   # ── HelixID API: hosts the DID documents, issues the agent's identity and

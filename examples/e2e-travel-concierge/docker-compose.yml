@@ -132,7 +132,7 @@ services:
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
       AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-2024-10-21}
       HELIX_API_URL: http://helix-api:3000
-      # The operator credential: creates agents, issues root hops and revokes.
+      # The operator credential: creates agents and revokes.
       HELIX_ADMIN_API_KEY: ${HELIX_ADMIN_API_KEY:-dev-admin-key-change-in-production}
       MCP_SERVER_URL: http://mcp-server:7100/mcp
       AGENT_PORT: "4000"

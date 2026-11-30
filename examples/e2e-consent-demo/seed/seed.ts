@@ -10,7 +10,7 @@
 //   3. prints the agent DID, both SP DIDs and the Console URL.
 //
 // A user's consent is not seeded: it is given on Helix's consent page, the
-// first time an SP asks (KYA-OS story L3-H).
+// first time an SP asks, for as long as the user chooses there.
 
 import 'dotenv/config';
 import { mkdir, readFile } from 'node:fs/promises';

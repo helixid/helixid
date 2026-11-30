@@ -7,14 +7,17 @@
 // KYA-OS end to end against a local helixid, with no LLM and no Docker:
 //
 //   1. register a service (POST /v1/services, admin key);
-//   2. create a self-custody agent (POST /v1/agents, story F-3) and run
-//      `helix init` for it: the agent's key is generated here and only its
-//      public half reaches helixid, which publishes the DID document and card;
-//   3. root the agent's authority over the service (POST /v1/grants): one
-//      delegation hop (§6.10), the agent's delegation chain;
-//   4. the agent signs a request proof for one tool call with its own key
-//      (story C-C), carrying the chain;
-//   5. the service verifies it locally through POST /v1/verify (story F-2)
+//   2. create two self-custody agents (POST /v1/agents) and run `helix init`
+//      for each: a dispatcher and the catalog agent that calls. Each key is
+//      generated here and only its public half reaches helixid, which
+//      publishes the DID documents and cards;
+//   3. the dispatcher hands the catalog agent the work: a hand-off it signs
+//      itself (`kyaos.handOff`), the first and only link (§6.10) of the
+//      catalog agent's delegation chain. Helix signs nothing; it keeps a copy
+//      and hosts the link's revocation entry on the dispatcher's own list;
+//   4. the catalog agent signs a request proof for one tool call with its own
+//      key, carrying the chain;
+//   5. the service verifies it locally through POST /v1/verify
 //      with KYA-OS's default policy, L3: it asks for live status reads
 //      (`liveStatus`; a verdict from cached lists is at most L2) and accepts
 //      only a verdict at L3. Accepted, with the effective scopes; then the
@@ -24,7 +27,8 @@
 //      the verifier's status cache (no `liveStatus`: at most L2) and once with
 //      a live read (L3), each with a fresh proof; the L3 policy refuses the
 //      cached verdict and accepts the live one;
-//   7. a call made after the root hop was revoked (story L3-C: status_revoked).
+//   7. the dispatcher revokes its hand-off (a revocation request it signs,
+//      then its own list re-signed): the next call is refused status_revoked.
 //
 // The other KYA-OS scripts: self-verify.ts (the same checks in-process, step
 // by step), revocation-check.ts (the identity credential revoked and renewed)
@@ -42,10 +46,11 @@ import {
   fail,
   finish,
   requireAdminKey,
-  rootHop,
+  revokeOwnLink,
   runSuffix,
   show,
   signCall,
+  startHandOff,
   type SignedCall,
   type Verdict,
 } from './kyaos-example-utils.js';
@@ -61,14 +66,16 @@ async function main(): Promise<void> {
   const service = await createService(`catalog-${suffix}`, [SCOPE, OTHER_SCOPE]);
   console.log(`    service ${service.did}`);
 
-  console.log('[2] creating a self-custody agent and running helix init for it...');
+  console.log('[2] creating two self-custody agents and running helix init for each...');
+  const dispatcher = await createSelfCustodyAgent(`dispatcher-${suffix}`, [SCOPE]);
   const agent = await createSelfCustodyAgent(`catalog-agent-${suffix}`, [SCOPE]);
-  console.log(`    agent ${agent.did} (#${agent.kid}); key in ${agent.signingKeyFile}, never sent`);
+  console.log(`    dispatcher ${dispatcher.did}`);
+  console.log(`    agent      ${agent.did} (#${agent.kid}); key in ${agent.signingKeyFile}, never sent`);
 
-  console.log("[3] rooting the agent's authority over the service...");
-  const root = await rootHop(agent.did, service.did, [SCOPE]);
-  const chain = [root];
-  console.log(`    root hop ${root.id} issued by ${root.issuer}`);
+  console.log('[3] the dispatcher hands the catalog agent the work, signing the link itself...');
+  const chain = await startHandOff(dispatcher, agent.did, service.did, [SCOPE]);
+  const link = chain[0]!;
+  console.log(`    link ${link.id} issued by ${link.issuer} (on behalf of ${link.credentialSubject.onBehalfOf}), for [${SCOPE}]`);
 
   console.log('[4] the agent signs a request proof with its own key...');
   const sign = (): Promise<SignedCall> => signCall(agent.signer, service.did, chain);
@@ -92,10 +99,10 @@ async function main(): Promise<void> {
   show('with a live status read (liveStatus: true)', live);
   console.log(`    levels: cached ${cached.level}, live ${live.level}`);
 
-  console.log('[7] revoking the root hop...');
-  await call('POST', `/v1/vcs/${encodeURIComponent(root.id)}/revoke`, {});
+  console.log('[7] the dispatcher revokes its hand-off...');
+  await revokeOwnLink(dispatcher, link);
   const afterRevoke = await verify(await sign(), SCOPE);
-  show('a new call after the root hop was revoked', afterRevoke);
+  show('a new call after the hand-off was revoked', afterRevoke);
 
   finish(
     acceptable(accepted) &&

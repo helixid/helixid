@@ -1,9 +1,8 @@
-# The SP's KYA-OS gate (stories F-2, C-C, L3-E, L3-H), one per SP. Python port
-# of sp-shared/kyaos-gate.ts.
+# The SP's KYA-OS gate, one per SP. Python port of sp-shared/kyaos-gate.ts.
 #
 # Every tools/call carries a request proof the agent signed and, once the
-# user consented, its delegation chain: the root hop the user's own did:key
-# signed on Helix's consent page. The SP verifies both in-process with
+# user consented, the grant: the one link the user's own did:key signed on
+# Helix's consent page, valid for as long as the user chose there. The SP verifies both in-process with
 # helix_mcp_middleware's local verifier (no call to Helix: the cross-border
 # rule). A call without the user's authority gets the signed
 # needs_authorization challenge, whose authorizationUrl is Helix's consent
@@ -44,7 +43,7 @@ from helix_sdk.response_proof import RESPONSE_PROOF_ENVELOPE_PROFILE, hash_reque
 class Verdict:
     ok: bool
     agent_did: Optional[str] = None
-    # The user's did:key that signed the root hop, when the call carried one.
+    # The user's did:key that signed the grant, when the call carried one.
     user_did: Optional[str] = None
     scopes: Optional[List[str]] = None
     level: Optional[str] = None
@@ -70,7 +69,6 @@ class Gate:
         display_name: str,
         catalog: Sequence[str],
         window_seconds: int,
-        hop_lifetime_seconds: int,
         allow_loopback_http: bool,
     ) -> None:
         self.service_did = service_did
@@ -92,7 +90,6 @@ class Gate:
             service_did,
             self._signer,
             window_seconds,
-            hop_lifetime_seconds=hop_lifetime_seconds,
             display={"serviceName": display_name},
         )
         self.needs_authorization: NeedsAuthorization = create_needs_authorization(
@@ -114,11 +111,12 @@ class Gate:
             return Verdict(ok=False, code="proof_missing", message="the call carries no request proof")
         if not result.ok or result.agent_did is None:
             return Verdict(ok=False, code=(result.reasons or ["refused"])[0], message="; ".join(result.messages))
-        root = result.chain_summary.responsible_party
+        # The user the grant acts for: the did:key that signed it.
+        summary = result.chain_summary
         return Verdict(
             ok=True,
             agent_did=result.agent_did,
-            user_did=root if isinstance(root, str) and root.startswith("did:key:") else None,
+            user_did=summary.on_behalf_of if summary.started_by == "user" else None,
             scopes=list(result.effective_scopes),
             level=result.level,
         )

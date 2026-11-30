@@ -19,7 +19,7 @@ export interface ActivityEvent {
   event: AuditEventType;
   correlationId?: string | undefined;
   agentDid?: string | undefined;
-  /** The user's did:key that signed the root hop, when the call carried one. */
+  /** The user's did:key that signed the grant, when the call carried one. */
   userDid?: string | undefined;
   toolName?: string | undefined;
   requiredScope?: string | undefined;

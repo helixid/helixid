@@ -219,8 +219,8 @@ export function agentPageHtml(): string {
       <div id="sps"></div>
     </section>
     <div class="foot">
-      Each permission is a <strong>DelegationCredential</strong> (the root hop of
-      the agent's chain) signed by your own did:key on Helix's consent page, one
+      Each permission is a <strong>DelegationCredential</strong> (the grant,
+      the one link of the agent's chain) signed by your own did:key on Helix's consent page, one
       per Service Provider. Verification intersects it with the agent's own
       credential, so your consent can never widen what the agent may do.
     </div>
@@ -376,9 +376,9 @@ function renderConsent(result, call) {
     '</div>');
 }
 
-// KYA-OS story L3-H: the consent page is Helix's (the challenge's signed
-// authorizationUrl). The agent waits for the user's decision there and retries
-// with the root hop the user's did:key signed; no message crosses windows.
+// The consent page is Helix's (the challenge's signed authorizationUrl). The
+// agent waits for the user's decision there and sends the call again with the
+// grant the user's did:key signed; no message crosses windows.
 async function openConsent() {
   if (!pending) return;
   const call = pending;
@@ -406,7 +406,7 @@ async function refreshTrust() {
         (g.scopes && g.scopes.length
           ? '<div class="scopes">' + g.scopes.map((sc) => '<span class="scope">' + esc(sc) + '</span>').join('') + '</div>'
           : '') +
-        (g.windowUntil ? '<div class="dur">Consented until ' + esc(new Date(g.windowUntil).toLocaleDateString()) + '</div>' : '') +
+        (g.validUntil ? '<div class="dur">Allowed until ' + esc(new Date(g.validUntil).toLocaleString()) + '</div>' : '') +
         (g.userDid ? '<div class="dur" title="Your pairwise key at this service">Signed by ' + esc(g.userDid.slice(0, 20)) + '…</div>' : '') +
       '</div>').join('');
   } catch { /* rail is informational; never block the chat on it */ }
@@ -579,7 +579,7 @@ async function runDemo() {
   await pause(1500);
   demoOpenConsent();
 
-  // Booking confirms once the user's signed root hop returns.
+  // Booking confirms once the grant the user signed returns.
   await waitFor(() => document.querySelector('.receipt'), 300000);
   await pause(2400);
 

@@ -1,7 +1,7 @@
 // The two kinds of call this example makes to HelixID: admin calls (the
 // organization's operator credential, which creates agents and the service,
-// issues root hops and revokes) and DID-document fetches. Refusals keep their
-// code so the demo can show them.
+// and revokes) and DID-document fetches. Refusals keep their code so the demo
+// can show them.
 import { env } from './config.js';
 
 export class HelixError extends Error {
@@ -33,7 +33,7 @@ export async function admin<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: 
  * network (http) the https URL of HelixID's own host is fetched over http.
  */
 const helixHost = new URL(env.helixApiUrl).host;
-export function helixFetch(url: string): Promise<Response> {
+export function helixFetch(url: string, init?: RequestInit): Promise<Response> {
   const local = url.replace(new RegExp(`^https://${helixHost.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[/?#]|$)`), `http://${helixHost}`);
-  return fetch(local);
+  return fetch(local, init);
 }

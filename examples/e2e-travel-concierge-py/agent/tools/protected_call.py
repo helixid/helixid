@@ -1,8 +1,9 @@
 # The single choke point where a tool call is signed, Python port of
-# ../../e2e-travel-concierge/agent/tools/protectedCall.ts (KYA-OS stories C-C,
-# F-2). The selected persona signs a request proof with its own key (self
-# custody, locally) naming the service as audience, and carries the chain it
-# holds there. The MCP server verifies both in-process.
+# ../../e2e-travel-concierge/agent/tools/protectedCall.ts. The selected persona
+# signs a request proof with its own key (self custody, locally) naming the
+# service as audience. On its own credential it carries no chain; when another
+# agent handed work to it, it carries that hand-off. The MCP server verifies
+# all of it in-process.
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from typing import Any, Dict, Optional
 
 from agent.mcp_client import send_mcp_call
 from helix_sdk.request_proof import with_request_proof
+from personas.handoffs import hand_off_to
 from personas.keys import publish_own_status_list, signer_of
 from personas.store import get_persona
 from personas.types import Persona
@@ -36,16 +38,16 @@ class ProtectedResult:
 
 def call_protected_tool(persona: Persona, tool_name: str, input: Dict[str, Any]) -> ProtectedResult:
     service = load_service()
-    # A hop a self-custody agent delegated is read against that agent's own list, which it keeps signed.
-    delegator = get_persona(persona.delegated_from_persona_id) if persona.delegated_from_persona_id else None
-    for hop in (persona.chain or [])[1:]:
-        if delegator is not None and delegator.agent_did == hop.get("issuer"):
-            publish_own_status_list(delegator)
+    held = hand_off_to(persona.id)
+    # The link the starting agent signed is read against its own list, which it keeps signed.
+    starter = get_persona(held.from_persona_id) if held is not None else None
+    if held is not None and starter is not None:
+        publish_own_status_list(starter, held.status_list)
     call = with_request_proof(
         {"method": "tools/call", "params": {"name": tool_name, "arguments": input}},
         signer_of(persona),
         audience=service.did,
-        chain=persona.chain or None,
+        chain=held.chain if held is not None else None,
     )
     result = send_mcp_call(call)
     # Surface the real result (success or the real refusal) so the model reports

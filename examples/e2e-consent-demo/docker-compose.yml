@@ -1,6 +1,6 @@
 # examples/e2e-consent-demo — two independent Service Providers, one agent, and
 # a user's consent given on HelixID's consent page that survives to the second
-# booking (KYA-OS story L3-H).
+# booking.
 #
 #   cp .env.example .env
 #   docker compose up --build
@@ -34,7 +34,6 @@ x-node-env: &node-env
   WALLETS_DIR: /wallets
   DEMO_HOST: localhost
   CONSENT_WINDOW_SECONDS: ${CONSENT_WINDOW_SECONDS:-2592000}
-  CONSENT_HOP_LIFETIME_SECONDS: ${CONSENT_HOP_LIFETIME_SECONDS:-3600}
 
 services:
   # ── HelixID API: hosts the DID documents, issues the agent's identity and

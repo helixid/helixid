@@ -1,69 +1,53 @@
 # A persona's own key (self custody), Python port of ../personas/keys.ts: the
-# signing-key.env helix init wrote to its key directory. Everything the agent
-# signs -- its request proofs, the hops it delegates, its own status list -- is
+# signing-key.env helix init wrote to its key directory, with its two
+# variables, HELIX_AGENT_DID and HELIX_SIGNING_KEY. Everything the agent signs
+# -- its request proofs, the hand-offs it starts, its own status list -- is
 # signed here, locally.
 
 from __future__ import annotations
 
 import os
 import re
-import uuid
-from typing import Any, Dict, List, Tuple
+from typing import Dict
 
 from config import key_dir_for
 from helix_sdk.credentials import sign_data_integrity
 from helix_sdk.crypto.jws import EnvSigner
-from helixid import admin
-from personas.types import Hop, Persona
+from helix_sdk.verifier.resolve import create_did_resolver
+from helixid import admin, helix_url
+from personas.types import Persona
 
-_ENV_VAR = "HELIX_SIGNING_KEY"
+# DID documents are served by HelixID; on a local or compose network its https URLs are read over http.
+resolve_did = create_did_resolver(rewrite_url=helix_url)
+
+_signers: Dict[str, EnvSigner] = {}
+
+
+def _env_file(text: str) -> Dict[str, str]:
+    """``NAME=value`` lines of a signing-key.env, comments skipped."""
+    found: Dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.match(r"^([A-Z_][A-Z0-9_]*)=(.*)$", line.strip())
+        if match:
+            found[match.group(1)] = match.group(2)
+    return found
 
 
 def signer_of(persona: Persona) -> EnvSigner:
-    with open(os.path.join(key_dir_for(persona.id), "signing-key.env"), "r", encoding="utf-8") as f:
-        match = re.search(rf"^{_ENV_VAR}=([0-9a-fA-F]+)\s*$", f.read(), re.M)
-    if not match:
-        raise RuntimeError(f"No {_ENV_VAR} in {persona.id}'s signing-key.env")
-    return EnvSigner(persona.agent_did, kid="key-1", env_var=_ENV_VAR, env={_ENV_VAR: match.group(1)})
+    """The persona's Signer: its key from signing-key.env; the key id is found in its DID document, once."""
+    signer = _signers.get(persona.id)
+    if signer is None:
+        with open(os.path.join(key_dir_for(persona.id), "signing-key.env"), "r", encoding="utf-8") as f:
+            signer = EnvSigner.from_env(env=_env_file(f.read()), resolve_did=resolve_did)
+        _signers[persona.id] = signer
+    return signer
 
 
-def publish_own_status_list(persona: Persona) -> None:
-    """A self-custody issuer signs its own status list (KYA-OS L3-C): HelixID
-    hosts it but serves nothing until the issuer has signed the current bits."""
-    if not persona.status_list:
-        return
-    unsigned = dict(admin("GET", f"/v1/status-list/{persona.status_list}/unsigned"))
+def publish_own_status_list(persona: Persona, status_list: str) -> None:
+    """A self-custody issuer signs its own status list: HelixID hosts it but
+    serves nothing until the issuer has signed the current bits. hand_off signs
+    it when the hand-off is made; it is signed again before a call that carries
+    the link, as a signed list lapses."""
+    unsigned = dict(admin("GET", f"/v1/status-list/{status_list}/unsigned"))
     unsigned.pop("proof", None)
-    admin("PUT", f"/v1/status-list/{persona.status_list}", sign_data_integrity(unsigned, signer_of(persona)))
-
-
-def delegate_hop(from_persona: Persona, parent: List[Hop], invoker: str, allowed_action: List[str], valid_until: str) -> Tuple[Hop, str]:
-    """The delegator's hop to ``invoker`` under the chain it holds, signed with
-    its own key, with an entry on its own status list (admin POST
-    /v1/status-list/entries)."""
-    leaf = parent[-1]
-    entry: Dict[str, Any] = admin("POST", "/v1/status-list/entries", {"issuer": from_persona.agent_did})
-    hop_id = f"urn:zcap:{uuid.uuid4()}"
-    unsigned = {
-        "@context": leaf.get("@context"),
-        "type": ["VerifiableCredential", "DelegationCredential"],
-        "issuer": from_persona.agent_did,
-        "validUntil": valid_until,
-        "id": hop_id,
-        "credentialSubject": {
-            "invoker": invoker,
-            "parentCapability": leaf["id"],
-            "invocationTarget": (leaf.get("credentialSubject") or {}).get("invocationTarget"),
-            "allowedAction": allowed_action,
-            "id": hop_id,
-        },
-        "credentialStatus": {
-            "type": "BitstringStatusListEntry",
-            "statusPurpose": "revocation",
-            "statusListIndex": entry["statusListIndex"],
-            "statusListCredential": entry["statusListCredential"],
-            "id": f"{entry['statusListCredential']}#{entry['statusListIndex']}",
-        },
-    }
-    hop = sign_data_integrity(unsigned, signer_of(from_persona))
-    return hop, entry["statusListCredential"].rsplit("/", 1)[-1]
+    admin("PUT", f"/v1/status-list/{status_list}", sign_data_integrity(unsigned, signer_of(persona)))

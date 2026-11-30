@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standalone consent demo on KYA-OS: two independent Service Providers (self custody, did:web hosted by HelixID) ask a traveler's consent on HelixID's consent page, where her own did:key signs the root hop of a self-custody agent's chain; the second booking with the same SP reuses it.",
+  "description": "Standalone consent demo on KYA-OS: two independent Service Providers (self custody, did:web hosted by HelixID) ask a traveler's consent on HelixID's consent page, where her own did:key signs one grant for a self-custody agent, for as long as she chooses; the second booking with the same SP reuses it.",
   "scripts": {
     "setup": "tsx seed/seed.ts",
     "sp:airline": "tsx sp-airline/server.ts",

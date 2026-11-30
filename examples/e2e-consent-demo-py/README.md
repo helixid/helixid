@@ -1,8 +1,8 @@
 # e2e-consent-demo-py — the consent demo, in Python
 
 > **`docker compose up` needs the KYA-OS releases.** This demo runs on KYA-OS
-> consent (story L3-H): `@helixid/core` with KYA-OS and the matching
-> `helixid-sdk-py` (3.0, with `helix_mcp_middleware`). Until those are
+> consent: `@helixid/core` with KYA-OS and the matching `helixid-sdk-py`
+> (with `call_with_consent` and `helix_mcp_middleware`). Until those are
 > published, run the processes directly against the sibling checkouts (see
 > "Running it without Docker").
 
@@ -43,13 +43,18 @@ Start helixid's API with `DID_METHOD=web` (e.g. `pnpm dev` at the repo root on
 `:3001`, `DID_DOMAIN=localhost:3001`), then in this folder:
 
 ```sh
-pip install -e ../../../helix-sdk-py -r requirements.txt   # until helixid-sdk-py 3.0 is published
+pip install -e ../../../helix-sdk-py -r requirements.txt   # until the matching helixid-sdk-py is published
 export HELIX_API_URL=http://localhost:3001 HELIX_ADMIN_API_KEY=<the API's admin key>
 python -m seed.seed          # enrolls both SPs and the agent, once
 python -m sp_airline.server  # :4201
 python -m sp_hotel.server    # :4202
 python -m agent.server       # :4200
 ```
+
+The agent reads its two variables, `HELIX_AGENT_DID` and `HELIX_SIGNING_KEY`,
+from the `signing-key.env` that `helix init` wrote in
+`.data/wallets/travel-planner/`; set them in the environment to use another
+agent you created with `helix init`.
 
 ## What to try
 
@@ -62,8 +67,8 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
    HelixID's consent page; approve there, and the booking completes on its own.
 3. **Book a hotel.** A *different* Service Provider asks again, and a different
    key of yours signs it; nothing the Airline was given carries over.
-4. **Book a return flight.** No prompt: the agent carries the hop it holds for
-   the Airline.
+4. **Book a return flight.** No prompt: the agent carries the grant it holds
+   for the Airline.
 
 ## How consent works here (KYA-OS)
 
@@ -73,17 +78,26 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
   `POST /v1/agents`, `keyCustody: 'self'`); `helix_init` generates the agent's
   key locally and enrolls it.
 - **Every call is signed by the agent** and, once the user consented at that
-  SP, carries its chain. The SP verifies both in-process with
+  SP, carries the grant. The SP verifies both in-process with
   `helix_mcp_middleware`'s local verifier — no call to HelixID per request.
 - **A call without the user's authority** gets the SP's signed
   `needs_authorization` challenge; its URL is HelixID's consent page, for a
   consent request the SP signed. The agent checks the SP's response proof
   before showing it.
-- **On the consent page** HelixID signs the root hop of the agent's chain with
-  **the user's pairwise `did:key`** for that SP. The agent keeps the hop,
-  carries it on later calls, and renews it inside the consent window without a
-  click. The consent screen offers only the agent's attested scopes ∩ the SP's
-  catalog.
+- **On the consent page** the user picks how long to allow the agent (this
+  request only, which is 5 minutes, or 1 hour, 1 day, 7 days or 30 days, never
+  longer than the SP allows; `CONSENT_WINDOW_SECONDS`, 30 days by default) and
+  may untick scopes. Then **the user's pairwise `did:key`** for that SP signs
+  **one grant** for the agent. It is never renewed: when it ends, or the user
+  withdraws it, the user is asked again. The consent screen offers only the
+  agent's attested scopes ∩ the SP's catalog.
+- **The agent runs the loop with one SDK call**, `consent.call_with_consent`
+  (`agent/consent_aware_call.py`). It sends the call with the grant it holds,
+  checks the challenge, asks HelixID for a grant the user already gave, or
+  hands back the consent page link; once the user approved, the call is sent
+  again with the grant. Grants are kept in memory per user and SP; nothing is
+  written to a file. After a restart the SDK reads the grant back from HelixID
+  the first time the SP asks.
 
 Each SP logs its own decisions as JSON lines on stdout. Ports, sign-ins and
 troubleshooting for every demo: [`../README.md`](../README.md).

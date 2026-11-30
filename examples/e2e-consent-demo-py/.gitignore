@@ -1,4 +1,4 @@
-# Local identities: the SPs' and the agent's own keys, and the agent's consent hops.
+# Local identities: the SPs' and the agent's own keys.
 .data/
 .env
 __pycache__/
