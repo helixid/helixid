@@ -86,8 +86,9 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
   `helix_mcp_middleware`'s local verifier — no call to HelixID per request.
 - **A call without the user's authority** gets the SP's signed
   `needs_authorization` challenge; its URL is the SP's own `/consent` page
-  (`create_service_login_consent`). The agent checks the SP's response proof
-  before showing it. The agent does not say whose consent it is: the user
+  (`create_service_login_consent`). The agent checks the SP's response proof,
+  and that the HelixID the challenge names is the SP's own (its DID document
+  says so), before showing it. The agent does not say whose consent it is: the user
   signs in at the SP (two demo users per SP, in `helixid_config`), and only
   then does the SP create the consent request at HelixID for that user, sign a
   short-lived, single-use pass for it and redirect to HelixID's consent page.
@@ -100,12 +101,16 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
   withdraws it, the user is asked again. The consent screen offers only the
   agent's attested scopes ∩ the SP's catalog.
 - **The agent runs the loop with one SDK call**, `consent.call_with_consent`
-  (`agent/consent_aware_call.py`). It sends the call with the grant it holds,
-  checks the challenge, asks HelixID for a grant the user already gave, or
-  hands back the consent link; once the user approved, the call is sent
-  again with the grant. Grants are kept in memory per user and SP; nothing is
-  written to a file. After a restart the SDK reads the grant back from HelixID
-  the first time the SP asks.
+  (`agent/consent_aware_call.py`). It sends the call with the grant it holds;
+  on a challenge it checks the SP's signature and its HelixID, and hands back
+  the SP's consent link. Its `for_user` is only the agent's own name for its
+  user, to keep her grants apart; it is not sent to the SP. While the user
+  signs in and decides, the agent waits through the SP's HelixID for the
+  request made for that challenge (`consent.await_challenge_consent`), so a
+  decline shows at once; once the user approved, the call is sent again with
+  the grant. Grants are kept in memory per user and SP; nothing is written to
+  a file. After a restart the SP answers a new challenge with the grant the
+  user already gave (no second Allow) and the agent picks it up the same way.
 
 Each SP logs its own decisions as JSON lines on stdout. Ports, sign-ins and
 troubleshooting for every demo: [`../README.md`](../README.md).

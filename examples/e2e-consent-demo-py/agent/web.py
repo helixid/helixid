@@ -3,10 +3,11 @@
 # agent's server.py reimplements with identical shapes), emitted from Python
 # instead of a JS template literal.
 #
-# The consent page is Helix's (the challenge's signed authorizationUrl).
-# The page opens it, then waits on POST
-# /api/consent/complete while the agent polls for the grant the user's
-# did:key signed; no message crosses windows.
+# The consent link is the SP's own consent page (the challenge's signed
+# authorizationUrl): the user signs in to the SP there, then the SP sends them
+# on to Helix's consent page. The page opens the link, then waits on POST
+# /api/consent/complete while the agent waits (through the SP's Helix) for the
+# grant the user's did:key signed; no message crosses windows.
 
 from __future__ import annotations
 
@@ -371,14 +372,16 @@ function renderConsent(result, call) {
     '<div class="consent">' +
       '<div class="r1"><div class="sp">' + (result.sp === 'airline' ? 'HA' : 'HS') + '</div>' +
       '<div><div class="t">' + esc(name) + '</div>' +
-      '<div class="m">Review exactly what this agent may do at ' + esc(name) + ' on your behalf. Approving signs it with a key that is yours at ' + esc(name) + ' only.</div></div></div>' +
+      '<div class="m">Sign in to ' + esc(name) + ' first, then review exactly what this agent may do there on your behalf. Approving signs it with a key that is yours at ' + esc(name) + ' only.</div></div></div>' +
       '<button class="cta" data-action="consent">Review permissions</button>' +
     '</div>');
 }
 
-// The consent page is Helix's (the challenge's signed authorizationUrl). The
-// agent waits for the user's decision there and sends the call again with the
-// grant the user's did:key signed; no message crosses windows.
+// The link is the SP's own consent page (the challenge's signed
+// authorizationUrl): the user signs in to the SP there, then the SP sends them
+// on to Helix's consent page. The agent waits for the user's decision and
+// sends the call again with the grant the user's did:key signed; no message
+// crosses windows.
 async function openConsent() {
   if (!pending) return;
   const call = pending;
@@ -529,9 +532,10 @@ document.getElementById('login').onsubmit = async (e) => {
 
 // ── Unattended demo mode ────────────────────────────────────────────────
 // Visit /?demo=1 and the whole journey plays itself at presentation pace, so a
-// screen recording needs no operator, except the two consent clicks: Helix's
-// consent page never approves by itself (Helix signs as the user only on the
-// user's click), so the demo waits there for the presenter. Nothing here
+// screen recording needs no operator, except the two consent hand-offs: the
+// SP's sign-in and Helix's consent page never act by themselves (Helix signs
+// as the user only on the user's click), so the demo waits there for the
+// presenter. Nothing here
 // bypasses the credential flow.
 const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -574,7 +578,7 @@ async function runDemo() {
   await pause(1900);
   optionButton('book-flight:')[1].click();
 
-  // Consent hand-off: open Helix's consent page and wait for the presenter's click.
+  // Consent hand-off: open the SP's sign-in (then Helix's consent page) and wait for the presenter.
   await waitFor(() => document.querySelector('[data-action="consent"]'));
   await pause(1500);
   demoOpenConsent();

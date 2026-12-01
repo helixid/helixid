@@ -130,8 +130,9 @@ class Gate:
         """The signed challenge for a call lacking ``scope``: it points at this SP's own consent page."""
         return self.needs_authorization.challenge(agent_did=agent_did, tool=tool, scopes=[scope]).challenge
 
-    def start_consent(self, start_id: str, username: str, return_url: Optional[str] = None) -> str:
-        """After this SP logged its user in: the Helix consent page URL (with the pass) to send them to."""
+    def start_consent(self, start_id: str, username: str, return_url: Optional[str] = None) -> Optional[str]:
+        """After this SP logged its user in: the Helix consent page URL (with the pass) to send them to; None when the
+        user's live grant already answered the request (no Helix page)."""
         return self._consent.start(start_id, username, return_url=return_url).url
 
     def sign(self, request: Mapping[str, Any], result: Dict[str, Any], outcome: str, client_did: Optional[str] = None) -> Dict[str, Any]:

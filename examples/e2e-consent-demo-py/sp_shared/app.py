@@ -92,6 +92,10 @@ def create_sp_app(definition: SpDefinition, issuer_did: str, gate: Gate, audit: 
         except Exception as error:  # noqa: BLE001 - an unknown or used start id, or Helix refused the consent request
             log(f"CONSENT start refused: {error}")
             return page("Consent link expired", f'<p data-testid="sp-consent-expired">{html.escape(str(error))}</p>', 410)
+        if url is None:
+            # The user already allowed this agent here (a live grant answered the request): no Helix page; the agent picks the grant up by itself.
+            log(f"CONSENT start for {username}: already allowed, the live grant answered it")
+            return page("Already allowed", '<p data-testid="sp-consent-reused">You already allowed this. You can go back to the agent.</p>')
         log(f"CONSENT start for {username}: to Helix's consent page")
         return redirect(url, code=303)
 
