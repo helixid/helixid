@@ -136,7 +136,7 @@ export async function callSpTool(options: CallSpToolOptions): Promise<CallSpTool
  */
 export async function completeConsent(options: CallSpToolOptions, prompt: ConsentPrompt): Promise<CallSpToolResult> {
   if (prompt.helixConsent === undefined) throw new Error("the SP's challenge names no Helix to wait through");
-  const approved = await kyaos.consent.awaitChallengeConsent({ signer: options.signer, serviceDid: options.serviceDid, helixConsent: prompt.helixConsent, timeoutMs: 300_000 });
+  const approved = await kyaos.consent.awaitChallengeConsent({ signer: options.signer, serviceDid: options.serviceDid, helixConsent: prompt.helixConsent, forUser: options.forUser, timeoutMs: 300_000 });
   options.grants.put(grantKey(options), approved.hop);
   const result = await callSpTool(options);
   return result.status === 'ok' ? { ...result, consentReused: false } : result;

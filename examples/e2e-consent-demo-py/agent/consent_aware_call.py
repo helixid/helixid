@@ -133,7 +133,7 @@ def complete_consent(options: CallSpToolOptions, prompt: ConsentPrompt) -> Dict[
     ConsentFlowError (reason consent_not_approved)."""
     if prompt.helix_consent is None:
         raise RuntimeError("the SP's challenge names no Helix to wait through")
-    approved = helix_consent.await_challenge_consent(options.signer, options.service_did, prompt.helix_consent, timeout_seconds=300)
+    approved = helix_consent.await_challenge_consent(options.signer, options.service_did, prompt.helix_consent, for_user=options.for_user, timeout_seconds=300)
     options.grants.put(grant_key(options.service_did, options.for_user), approved["hop"])
     result = call_sp_tool(options)
     return {**result, "consentReused": False} if result["status"] == "ok" else result
