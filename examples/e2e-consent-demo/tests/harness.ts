@@ -40,7 +40,10 @@ export interface Harness {
   grantAt(sp: RunningSp): kyaos.consent.ConsentHop | undefined;
   /** The options callSpTool/completeConsent take for `sp`, minus the tool. */
   callOptions(sp: RunningSp, toolName: string, args?: Record<string, unknown>): CallSpToolOptions;
-  /** Plays the user on Helix's consent page: opens it (page cookie, form token) and presses Allow or Decline. */
+  /**
+   * Plays the user: signs in at the SP's consent page (the challenge's link), follows its redirect to Helix's
+   * page with the pass (page cookie, form token), and presses Allow or Decline there.
+   */
   decide(authorizationUrl: string, decision: 'approve' | 'deny'): Promise<void>;
   stop(): Promise<void>;
 }
@@ -57,6 +60,7 @@ async function startSp(workDir: string, definition: SpDefinition, port: number, 
     catalog: definition.scopeCatalog.map((entry) => entry.scope),
     windowSeconds: 30 * 24 * 3600,
     allowLoopbackHttp: true,
+    loginUrl: `http://127.0.0.1:${port}/consent`,
   });
   const audit: Array<Record<string, unknown>> = [];
   const spApp = createSpApp({
@@ -88,14 +92,31 @@ async function onboardAgent(workDir: string, helixApiUrl: string, adminApiKey: s
   return { did: init.did, signer: await EnvSigner.fromEnv({ env: keyEnv, resolveDid }) };
 }
 
-async function decide(authorizationUrl: string, decision: 'approve' | 'deny'): Promise<void> {
-  const page = await fetch(authorizationUrl);
+/** Signs in as `username` at the SP whose consent page `authorizationUrl` is, and plays the user on Helix's page. */
+async function decideAs(sps: readonly SpDefinition[], authorizationUrl: string, decision: 'approve' | 'deny', username = DEMO_SERVICE_USER): Promise<void> {
+  const link = new URL(authorizationUrl);
+  const sp = sps.find((candidate) => String(candidate.port) === link.port);
+  const user = sp?.users.find((candidate) => candidate.username === username);
+  if (sp === undefined || user === undefined) throw new Error(`no SP user ${username} for ${authorizationUrl}`);
+  // The SP's own sign-in: it answers with a redirect to Helix's page, carrying the pass it signed.
+  const signedIn = await fetch(`${link.origin}/consent/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ start: link.searchParams.get('start') ?? '', username: user.username, password: user.password }).toString(),
+  });
+  if (signedIn.status !== 303) throw new Error(`SP sign-in: HTTP ${signedIn.status}`);
+  // Helix spends the pass, starts the page session (a cookie), and redirects to the page without it.
+  const arrival = await fetch(signedIn.headers.get('location')!, { redirect: 'manual' });
+  if (arrival.status !== 303) throw new Error(`consent page refused the pass: HTTP ${arrival.status}`);
+  const cookie = arrival.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ');
+  const pageUrl = new URL(arrival.headers.get('location')!, signedIn.headers.get('location')!).toString();
+  const page = await fetch(pageUrl, { headers: { cookie } });
   const html = await page.text();
   if (!page.ok) throw new Error(`consent page: HTTP ${page.status}`);
-  const cookie = page.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ');
   const field = (name: string): string => (html.match(new RegExp(`name="${name}" value="([^"]*)"`)) ?? [])[1] ?? '';
-  const form = new URLSearchParams({ pageToken: field('pageToken'), ...(decision === 'approve' ? { grantDigest: field('grantDigest') } : {}) });
-  const answer = await fetch(`${authorizationUrl}/${decision}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie }, body: form.toString() });
+  const form = new URLSearchParams({ pageToken: field('pageToken'), ...(decision === 'approve' ? { grantDigest: field('grantDigest'), duration: 'window' } : {}) });
+  const answer = await fetch(`${pageUrl}/${decision}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie }, body: form.toString() });
   if (!answer.ok) throw new Error(`consent page refused the ${decision}: HTTP ${answer.status}`);
 }
 
@@ -125,7 +146,7 @@ export async function startHarness(airlinePort: number, hotelPort: number): Prom
       resolveDid,
       ...(args ? { args } : {}),
     }),
-    decide,
+    decide: (authorizationUrl, decision) => decideAs([{ ...AIRLINE, port: airlinePort }, { ...HOTEL, port: hotelPort }], authorizationUrl, decision),
     stop: async () => {
       await Promise.all([airline, hotel].map((sp) => new Promise<void>((resolve) => sp.server.close(() => resolve()))));
       await api.stop();

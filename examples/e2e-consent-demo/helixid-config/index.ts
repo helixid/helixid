@@ -34,10 +34,20 @@ export interface DemoTool {
   metadata?: { requiredScope?: string };
 }
 
+/** A user of one SP: demo accounts, so the SP can log its user in before Helix's consent page. */
+export interface DemoUser {
+  username: string;
+  /** Demo only: a real SP checks a password hash, or uses its own sign-in. */
+  password: string;
+  name: string;
+}
+
 export interface SpDefinition {
   id: 'airline' | 'hotel';
   displayName: string;
   port: number;
+  /** This SP's own users. The SP logs one in on its consent page, then sends them to Helix's page. */
+  users: DemoUser[];
   /**
    * Every scope this SP can ask consent for (its catalog). Helix refuses a
    * consent request for a scope the agent is not attested for, so what the
@@ -51,6 +61,10 @@ export const AIRLINE: SpDefinition = {
   id: 'airline',
   displayName: 'Helix Air',
   port: Number(process.env['AIRLINE_PORT'] ?? 4101),
+  users: [
+    { username: 'ada', password: 'air-demo-ada', name: 'Ada Lovelace' },
+    { username: 'grace', password: 'air-demo-grace', name: 'Grace Hopper' },
+  ],
   scopeCatalog: [
     { scope: SCOPES.BOOK_FLIGHTS, label: 'Book flights', description: 'Purchase flights on your behalf' },
     {
@@ -83,6 +97,10 @@ export const HOTEL: SpDefinition = {
   id: 'hotel',
   displayName: 'Helix Stay',
   port: Number(process.env['HOTEL_PORT'] ?? 4102),
+  users: [
+    { username: 'ada', password: 'stay-demo-ada', name: 'Ada Lovelace' },
+    { username: 'grace', password: 'stay-demo-grace', name: 'Grace Hopper' },
+  ],
   scopeCatalog: [
     { scope: SCOPES.BOOK_HOTEL, label: 'Book hotels', description: 'Reserve hotel rooms on your behalf' },
   ],

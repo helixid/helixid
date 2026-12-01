@@ -50,10 +50,22 @@ class ScopeEntry:
 
 
 @dataclass
+class DemoUser:
+    """A user of one SP: demo accounts, so the SP can log its user in before Helix's consent page."""
+
+    username: str
+    # Demo only: a real SP checks a password hash, or uses its own sign-in.
+    password: str
+    name: str
+
+
+@dataclass
 class SpDefinition:
     id: str
     display_name: str
     port: int
+    # This SP's own users. The SP logs one in on its consent page, then sends them to Helix's page.
+    users: List[DemoUser] = field(default_factory=list)
     # Every scope this SP can ask consent for (its catalog). Helix refuses a
     # consent request for a scope the agent is not attested for, so what the
     # user sees is the agent's own scopes intersected with this catalog.
@@ -65,6 +77,7 @@ AIRLINE = SpDefinition(
     id="airline",
     display_name="Helix Air",
     port=int(os.environ.get("AIRLINE_PORT", "4201")),
+    users=[DemoUser("ada", "air-demo-ada", "Ada Lovelace"), DemoUser("grace", "air-demo-grace", "Grace Hopper")],
     scope_catalog=[
         ScopeEntry(
             scope=SCOPES["BOOK_FLIGHTS"],
@@ -102,6 +115,7 @@ HOTEL = SpDefinition(
     id="hotel",
     display_name="Helix Stay",
     port=int(os.environ.get("HOTEL_PORT", "4202")),
+    users=[DemoUser("ada", "stay-demo-ada", "Ada Lovelace"), DemoUser("grace", "stay-demo-grace", "Grace Hopper")],
     scope_catalog=[
         ScopeEntry(
             scope=SCOPES["BOOK_HOTEL"],

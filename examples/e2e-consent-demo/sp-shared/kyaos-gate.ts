@@ -5,10 +5,12 @@
 // Helix's consent page, valid for as long as the user chose there. The SP verifies both in-process with
 // @helixid/mcp-middleware's local verifier (no call to Helix: the cross-border
 // rule). A call without the user's authority gets the signed
-// needs_authorization challenge, whose authorizationUrl is Helix's consent
-// page for a consent request this SP signed (createHelixConsent). Every answer
-// carries this SP's response proof, so the agent can check that the consent
-// URL it shows the user is the one this SP sent.
+// needs_authorization challenge, whose authorizationUrl is this SP's own
+// consent page (createServiceLoginConsent). There the SP logs its user in,
+// creates the consent request at Helix for that user, and sends them to
+// Helix's consent page with a pass it signed. Every answer carries this SP's
+// response proof, so the agent can check that the consent URL it shows the
+// user is the one this SP sent.
 //
 // The SP keeps its own key (self custody, its did:web hosted by Helix): it
 // signs its consent requests and its response proofs. It holds no key able to
@@ -21,8 +23,8 @@ import {
   buildResponseProof,
   challengeToolResult,
   consentRetryAuthorizer,
-  createHelixConsent,
   createLocalVerifier,
+  createServiceLoginConsent,
   createNeedsAuthorization,
   type LocalVerifier,
   type NeedsAuthorization,
@@ -41,6 +43,8 @@ export interface GateOptions {
   windowSeconds: number;
   /** Local runs: DID documents, cards and status lists on loopback http. */
   allowLoopbackHttp: boolean;
+  /** This SP's own consent page: it logs the user in, then sends them to Helix's page with a pass. */
+  loginUrl: string;
 }
 
 export type Verdict =
@@ -52,8 +56,10 @@ export interface Gate {
   needsAuthorization: NeedsAuthorization;
   /** The call's agent and what it may do here: its own proof, and the chain the user signed. */
   verify(request: { method: string; params: Record<string, unknown> }): Promise<Verdict>;
-  /** The signed challenge for a call lacking `scope`, for the user this SP names. */
-  challenge(input: { agentDid: string; tool: string; scope: string; serviceUserId: string }): Promise<NeedsAuthorizationChallenge>;
+  /** The signed challenge for a call lacking `scope`: it points at this SP's own consent page. */
+  challenge(input: { agentDid: string; tool: string; scope: string }): Promise<NeedsAuthorizationChallenge>;
+  /** After this SP logged its user in: the Helix consent page URL (with the pass) to send them to. */
+  startConsent(startId: string, username: string, returnUrl?: string): Promise<string>;
   /** `result` with this SP's response proof. */
   sign(request: { method: string; params: Record<string, unknown> }, result: Record<string, unknown>, outcome: 'allowed' | 'needs_authorization' | 'denied', clientDid?: string): Promise<Record<string, unknown>>;
 }
@@ -68,11 +74,13 @@ export async function createGate(options: GateOptions): Promise<Gate> {
     allowOwnAuthority: false,
     log: () => undefined,
   });
-  const consent = createHelixConsent({
+  // The challenge points at this SP's own page; the user is who logs in there, not anyone the agent names.
+  const consent = createServiceLoginConsent({
     helixUrl: options.helixApiUrl,
     serviceDid: options.serviceDid,
     signer,
     windowSeconds: options.windowSeconds,
+    loginUrl: options.loginUrl,
     display: { serviceName: options.displayName },
   });
   const needsAuthorization = createNeedsAuthorization({
@@ -99,9 +107,12 @@ export async function createGate(options: GateOptions): Promise<Gate> {
   };
 
   const challenge: Gate['challenge'] = async (input) => {
-    const error = await needsAuthorization.challenge({ agentDid: input.agentDid, tool: input.tool, scopes: [input.scope], oauthSubject: input.serviceUserId });
+    const error = await needsAuthorization.challenge({ agentDid: input.agentDid, tool: input.tool, scopes: [input.scope] });
     return error.challenge;
   };
+
+  const startConsent: Gate['startConsent'] = async (startId, username, returnUrl) =>
+    (await consent.start(startId, username, returnUrl === undefined ? {} : { returnUrl })).url;
 
   const sign: Gate['sign'] = async (request, result, outcome, clientDid) => {
     const proof = await buildResponseProof(
@@ -122,7 +133,7 @@ export async function createGate(options: GateOptions): Promise<Gate> {
     return attachResponseProof(result, proof);
   };
 
-  return { verifier, needsAuthorization, verify, challenge, sign };
+  return { verifier, needsAuthorization, verify, challenge, startConsent, sign };
 }
 
 export { challengeToolResult };

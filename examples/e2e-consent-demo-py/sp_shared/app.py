@@ -1,25 +1,29 @@
 # One Service Provider app. Python port of sp-shared/app.ts. Both demo SPs
 # are this same shape: only the tool catalog and scope strings differ.
 #
-#   POST /api/mcp   MCP endpoint (tools/list + tools/call). Open tools run for
-#                   anyone; a scoped tool needs the user's consent, verified
-#                   from the call itself (see kyaos_gate.py).
+#   POST /api/mcp        MCP endpoint (tools/list + tools/call). Open tools run
+#                        for anyone; a scoped tool needs the user's consent,
+#                        verified from the call itself (see kyaos_gate.py).
+#   GET  /consent        This SP's consent page: its own sign-in, then Helix's.
+#   POST /consent/login  The sign-in form's answer.
 #
 # Consent is not a grant this SP signs. A call without the user's authority
-# gets the signed needs_authorization challenge; its authorizationUrl is
-# Helix's consent page, branded as this SP, where the user's own did:key
-# signs one grant for the agent, for as long as the user chooses. The agent
-# sends the call again with that grant; this SP verifies it like any other
-# chain. The SP renders no
-# consent page and holds no key able to sign as a user.
+# gets the signed needs_authorization challenge; its authorizationUrl is this
+# SP's own /consent page. There the SP logs its user in and sends them to
+# Helix's consent page, branded as this SP, with a pass it signed; there the
+# user's own did:key signs one grant for the agent, for as long as the user
+# chooses. The agent sends the call again with that grant; this SP verifies it
+# like any other chain. The SP holds no key able to sign as a user.
 
 from __future__ import annotations
 
+import html
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, make_response, redirect, request
 
 from helix_mcp_middleware import ChallengeContext
 
@@ -27,8 +31,8 @@ from helixid_config import SpDefinition
 from sp_shared.audit import AuditEmitter
 from sp_shared.kyaos_gate import Gate, challenge_tool_result
 
-# Which of this SP's users the agent acts for: the demo agent names the traveler's account here (see README).
-SERVICE_USER_META_KEY = "org.helixid/service-user"
+# The SP's own sign-in cookie: which of its users is logged in on this browser.
+SESSION_COOKIE = "sp_session"
 
 
 def _without_control_arguments(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -52,6 +56,68 @@ def create_sp_app(definition: SpDefinition, issuer_did: str, gate: Gate, audit: 
     def health() -> Any:
         return jsonify({"status": "ok", "sp": definition.id, "did": issuer_did, "tools": [tool.name for tool in definition.tools]})
 
+    # -- This SP's consent page: its own sign-in, then Helix's consent page --
+    # The challenge's link lands here (/consent?start=<id>). Signed out, the user sees this SP's login; signed in,
+    # the SP creates the consent request at Helix for that user and redirects there with a pass it signed. Helix
+    # runs no login of its own and opens its page only with that pass.
+    sessions: Dict[str, str] = {}
+
+    def page(title: str, body: str, status: int = 200) -> Any:
+        content = (
+            f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            f"<title>{html.escape(title)}</title>"
+            "<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:.75rem 0 .25rem}"
+            "input{width:100%;padding:.5rem;box-sizing:border-box}button{margin-top:1rem;padding:.6rem 1.2rem}.error{color:#b00020}</style></head>"
+            f"<body><h1>{html.escape(definition.display_name)}</h1>{body}</body></html>"
+        )
+        response = make_response(content, status)
+        response.headers["content-type"] = "text/html; charset=utf-8"
+        return response
+
+    def login_form(start_id: str, error: Optional[str] = None, status: int = 200) -> Any:
+        notice = "" if error is None else f'<p class="error" data-testid="sp-login-error">{html.escape(error)}</p>'
+        return page(
+            f"Sign in to {definition.display_name}",
+            f"<p>Sign in to your {html.escape(definition.display_name)} account to review what the agent asks to do.</p>{notice}"
+            f'<form method="post" action="/consent/login" data-testid="sp-login-form"><input type="hidden" name="start" value="{html.escape(start_id)}">'
+            '<label for="username">Username</label><input id="username" name="username" autocomplete="username" required>'
+            '<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>'
+            '<button type="submit" data-testid="sp-login-submit">Sign in</button></form>',
+            status,
+        )
+
+    def send_to_helix(start_id: str, username: str) -> Any:
+        try:
+            url = gate.start_consent(start_id, username)
+        except Exception as error:  # noqa: BLE001 - an unknown or used start id, or Helix refused the consent request
+            log(f"CONSENT start refused: {error}")
+            return page("Consent link expired", f'<p data-testid="sp-consent-expired">{html.escape(str(error))}</p>', 410)
+        log(f"CONSENT start for {username}: to Helix's consent page")
+        return redirect(url, code=303)
+
+    @app.get("/consent")
+    def consent_page() -> Any:
+        start_id = request.args.get("start", "")
+        username = sessions.get(request.cookies.get(SESSION_COOKIE, ""))
+        if username is None:
+            return login_form(start_id)
+        return send_to_helix(start_id, username)
+
+    @app.post("/consent/login")
+    def consent_login() -> Any:
+        start_id = request.form.get("start", "")
+        username = request.form.get("username")
+        password = request.form.get("password")
+        user = next((u for u in definition.users if u.username == username and u.password == password), None)
+        if user is None:
+            return login_form(start_id, "Wrong username or password", 401)
+        token = secrets.token_urlsafe(24)
+        sessions[token] = user.username
+        log(f"LOGIN {user.username}")
+        response = send_to_helix(start_id, user.username)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="Lax", path="/")
+        return response
+
     @app.post("/api/mcp")
     def mcp() -> Any:
         rpc = request.get_json(silent=True) or {}
@@ -64,7 +130,6 @@ def create_sp_app(definition: SpDefinition, issuer_did: str, gate: Gate, audit: 
         params = rpc.get("params") or {}
         tool_name = params.get("name") or ""
         args = params.get("arguments") or {}
-        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
         tool = next((t for t in definition.tools if t.name == tool_name), None)
         if tool is None:
             return jsonify(_jsonrpc_error(rpc_id, -32602, f"Unknown tool: {tool_name}"))
@@ -106,17 +171,14 @@ def create_sp_app(definition: SpDefinition, issuer_did: str, gate: Gate, audit: 
 
         if required_scope not in scopes:
             counters["consentRequired"] += 1
-            service_user_id = meta.get(SERVICE_USER_META_KEY) if isinstance(meta.get(SERVICE_USER_META_KEY), str) else None
-            if service_user_id is None:
-                return jsonify(_jsonrpc_error(rpc_id, -32602, f"Consent for {required_scope} needs to know which of this service's users the agent acts for",
-                                              {"code": "SERVICE_USER_REQUIRED"}))
-            log(f"CONSENT {tool_name}  agent {verdict.agent_did} lacks {required_scope}; challenge for {service_user_id}")
+            # Whose consent it is, the agent does not say: the user logs in at this SP's consent page.
+            log(f"CONSENT {tool_name}  agent {verdict.agent_did} lacks {required_scope}; challenge points at this SP's consent page")
             emit(event="authorization.denied", correlationId=correlation_id, agentDid=verdict.agent_did, toolName=tool_name,
                  requiredScope=required_scope, effectiveScopes=scopes, result="blocked", reason="NEEDS_AUTHORIZATION",
                  resultSummary=f"{tool_name} needs consent: the user has not yet authorized {definition.display_name}")
             try:
-                # Creates the consent request at Helix (signed by this SP): its consent page is the challenge's URL.
-                challenge = gate.challenge(verdict.agent_did, tool_name, required_scope, service_user_id)
+                # The challenge's URL is this SP's own consent page; the consent request at Helix comes after the login.
+                challenge = gate.challenge(verdict.agent_did, tool_name, required_scope)
             except Exception as error:  # noqa: BLE001 - e.g. Helix refused the consent request
                 log(f"CONSENT {tool_name}  no consent request: {error}")
                 return jsonify(_jsonrpc_error(rpc_id, -32603, f"Could not ask the user's consent: {error}", {"code": "CONSENT_REQUEST_FAILED"}))

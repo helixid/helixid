@@ -21,6 +21,8 @@ def serve_sp(definition: SpDefinition, env: Env = default_env) -> None:
         catalog=[entry.scope for entry in definition.scope_catalog],
         window_seconds=env.consent_window_seconds,
         allow_loopback_http=allow_loopback_http,
+        # The challenge sends the user to this SP's own consent page first: the SP logs them in, then hands them to Helix.
+        login_url=f"{env.airline_url if definition.id == 'airline' else env.hotel_url}/consent",
     )
     app, _counters = create_sp_app(
         definition=definition,
@@ -32,6 +34,6 @@ def serve_sp(definition: SpDefinition, env: Env = default_env) -> None:
 
     print(f"[{definition.id}] {definition.display_name} listening on :{definition.port}", flush=True)
     print(f"[{definition.id}] did:web  {identity.did} (service {identity.serviceId}, its own key)", flush=True)
-    print(f"[{definition.id}] consent  Helix's consent page at {env.helix_api_url}/consent/<request>, per challenge", flush=True)
+    print(f"[{definition.id}] consent  this SP's sign-in at /consent, then Helix's consent page at {env.helix_api_url}/consent/<request> with a pass", flush=True)
     # threaded: a retry's chain check reads Helix's status lists while other calls are served.
     app.run(host="0.0.0.0", port=definition.port, threaded=True)
