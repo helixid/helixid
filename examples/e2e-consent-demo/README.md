@@ -28,7 +28,8 @@ and every protected call verified by the SP in-process.
 
 The flow is covered end to end by the example's tests, which start a real
 helix-api in process (SQLite, did:web), both SP servers and a self-custody
-agent, and play the user on HelixID's consent page. No LLM is involved:
+agent, and play the user: sign in at the SP, then answer on HelixID's consent
+page. No LLM is involved:
 
 ```bash
 pnpm --filter @helixid/example-e2e-consent-demo test
@@ -67,12 +68,18 @@ pnpm --filter @helixid/example-e2e-consent-demo test
   agent. It is never renewed: when it ends, or the user withdraws it, the user
   is asked again.
 - **The agent runs the loop with one SDK call**, `kyaos.consent.callWithConsent`
-  (`agent/consentAwareCall.ts`). It sends the call with the grant it holds,
-  checks the challenge, asks HelixID for a grant the user already gave, or
-  hands back the consent link; once the user approved, the call is sent
-  again with the grant. Grants are kept in memory per user and SP; nothing is
-  written to a file. After a restart the SDK reads the grant back from HelixID
-  the first time the SP asks.
+  (`agent/consentAwareCall.ts`). It sends the call with the grant it holds;
+  on a challenge it checks the SP's signature and that the HelixID the
+  challenge names is the SP's own (its DID document says so), and hands back
+  the SP's consent link. The agent never tells the SP who the user is: its
+  `forUser` is only the agent's own name for its user, to keep her grants
+  apart. While the user signs in and decides, the agent waits through the
+  SP's HelixID for the request made for that challenge
+  (`kyaos.consent.awaitChallengeConsent`), so a decline shows at once; once
+  the user approved, the call is sent again with the grant. Grants are kept in
+  memory per user and SP; nothing is written to a file. After a restart the
+  SP answers a new challenge with the grant the user already gave (no second
+  Allow) and the agent picks it up the same way.
 - **Consent never widens what the agent may do.** The consent screen offers
   only the agent's attested scopes ∩ the SP's catalog, and the SP's verifier
   intersects the chain with the agent's card again.

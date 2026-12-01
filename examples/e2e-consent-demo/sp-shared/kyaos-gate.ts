@@ -59,7 +59,7 @@ export interface Gate {
   /** The signed challenge for a call lacking `scope`: it points at this SP's own consent page. */
   challenge(input: { agentDid: string; tool: string; scope: string }): Promise<NeedsAuthorizationChallenge>;
   /** After this SP logged its user in: the Helix consent page URL (with the pass) to send them to. */
-  startConsent(startId: string, username: string, returnUrl?: string): Promise<string>;
+  startConsent(startId: string, username: string, returnUrl?: string): Promise<string | undefined>;
   /** `result` with this SP's response proof. */
   sign(request: { method: string; params: Record<string, unknown> }, result: Record<string, unknown>, outcome: 'allowed' | 'needs_authorization' | 'denied', clientDid?: string): Promise<Record<string, unknown>>;
 }

@@ -134,6 +134,12 @@ export function createSpApp(options: SpAppOptions): SpApp {
   const sendToHelix = async (res: Response, startId: string, username: string): Promise<void> => {
     try {
       const url = await gate.startConsent(startId, username);
+      if (url === undefined) {
+        // The user already allowed this agent here (a live grant answered the request): no Helix page; the agent picks the grant up by itself.
+        log(`CONSENT start for ${username}: already allowed, the live grant answered it`);
+        res.type('html').send(page('Already allowed', '<p data-testid="sp-consent-reused">You already allowed this. You can go back to the agent.</p>'));
+        return;
+      }
       log(`CONSENT start for ${username}: to Helix's consent page`);
       res.redirect(303, url);
     } catch (error) {

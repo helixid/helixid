@@ -5,28 +5,32 @@
 // this SP, the grant: the one link the user's did:key signed on Helix's
 // consent page, valid for as long as the user chose there. The SDK's
 // callWithConsent runs the loop: it carries the grant it holds, checks the
-// SP's signature on a needs_authorization answer (so the consent URL the
-// agent shows is the one the SP sent), reads back from Helix a grant the user
-// already gave, or hands back the link for the user to open.
+// SP's signature on a needs_authorization answer and that the Helix the
+// answer names is the SP's own (its DID document says so), and hands back the
+// link for the user to open: the SP's own consent page, where the user signs
+// in first and is then sent on to Helix's page.
+//
+// The agent does not tell the SP who the user is. `forUser` is the agent's
+// own name for its user, only to keep that user's grants apart; the SP learns
+// who consents when the user signs in there.
 //
 // The grants live in memory (kyaos.consent.ConsentGrants), per user and SP.
-// Nothing is written to a file: after a restart the SDK reads a grant back
-// from Helix the first time the SP asks. A grant is never renewed; when it
-// ends, or the user withdraws it, the user is asked again.
+// Nothing is written to a file: after a restart, the SP answers a new
+// challenge with the grant the user already gave (no second Allow), and the
+// SDK picks it up the same way. A grant is never renewed; when it ends, or
+// the user withdraws it, the user is asked again.
 //
 // The second booking at the same SP is the grant held in memory: the SP
 // verifies it on the first attempt and asks nothing.
 
 import { kyaos } from '@helixid/sdk-js';
 
-/** Which of the SP's users the agent acts for (see helixid-config DEMO_SERVICE_USER). */
-export const SERVICE_USER_META_KEY = 'org.helixid/service-user';
-
 export interface CallSpToolOptions {
   signer: kyaos.Signer;
   /** The grants this agent holds, one store per agent process. */
   grants: kyaos.consent.ConsentGrants;
-  serviceUserId: string;
+  /** The agent's own id for the person it acts for (see helixid-config DEMO_SERVICE_USER); never sent to the SP. */
+  forUser: string;
   spMcpUrl: string;
   serviceDid: string;
   toolName: string;
@@ -37,8 +41,11 @@ export interface CallSpToolOptions {
 }
 
 export interface ConsentPrompt {
+  /** The SP's own consent page: the user signs in there, then the SP sends them on to Helix's page. */
   authorizationUrl: string;
   scopes: string[];
+  /** The SP's Helix (already checked against its DID document) and the challenge's reference, where the agent reads the user's answer. */
+  helixConsent?: { helixUrl: string; ref: string } | undefined;
 }
 
 export type CallSpToolResult =
@@ -63,8 +70,8 @@ class SpCallError extends Error {
 }
 
 /** The key the grant is held under: this user, at this SP. */
-export function grantKey(options: Pick<CallSpToolOptions, 'serviceDid' | 'serviceUserId'>): kyaos.consent.ConsentGrantKey {
-  return { serviceDid: options.serviceDid, user: options.serviceUserId };
+export function grantKey(options: Pick<CallSpToolOptions, 'serviceDid' | 'forUser'>): kyaos.consent.ConsentGrantKey {
+  return { serviceDid: options.serviceDid, user: options.forUser };
 }
 
 /** Posts one signed tools/call and answers its result; throws SpCallError when the SP refused it. */
@@ -88,15 +95,13 @@ async function send(spMcpUrl: string, request: kyaos.ProofRequest): Promise<Reco
 
 /**
  * One call at the SP for the user. Returns `consent_required` with the
- * consent page link when the user has still to decide; the next call picks
+ * SP's consent page link when the user has still to decide; the next call picks
  * the grant up once the user approved ({@link completeConsent} waits for it).
  */
 export async function callSpTool(options: CallSpToolOptions): Promise<CallSpToolResult> {
   const call = {
     name: options.toolName,
     arguments: { ...(options.args ?? {}), ...(options.correlationId !== undefined ? { _helixCorrelationId: options.correlationId } : {}) },
-    // Not covered by the proof's request hash, so it travels next to it.
-    _meta: { [SERVICE_USER_META_KEY]: options.serviceUserId },
   };
   try {
     const result = await kyaos.consent.callWithConsent(call, {
@@ -105,12 +110,15 @@ export async function callSpTool(options: CallSpToolOptions): Promise<CallSpTool
       send: (request) => send(options.spMcpUrl, request),
       resolveDid: options.resolveDid,
       grants: options.grants,
-      user: options.serviceUserId,
+      forUser: options.forUser,
       // The web page shows the link; the call answers at once.
       waitForUser: false,
     });
     if (result.status === 'authorization_required') {
-      return { status: 'consent_required', prompt: { authorizationUrl: result.authorizationUrl, scopes: result.scopes } };
+      return {
+        status: 'consent_required',
+        prompt: { authorizationUrl: result.authorizationUrl, scopes: result.scopes, ...(result.helixConsent !== undefined ? { helixConsent: result.helixConsent } : {}) },
+      };
     }
     const data = (result.response as Record<string, unknown> | undefined)?.['structuredContent'] as Record<string, unknown> | undefined;
     return { status: 'ok', consentReused: result.grant !== undefined, ...(data !== undefined ? { data } : {}) };
@@ -121,13 +129,14 @@ export async function callSpTool(options: CallSpToolOptions): Promise<CallSpTool
 }
 
 /**
- * After the user opened Helix's consent page: waits for the decision, keeps
- * the grant the user's did:key signed, and sends the call again with it.
- * Throws ConsentFlowError (reason `consent_not_approved`) when the user
- * declined.
+ * After the user opened the SP's consent page: waits (through the SP's Helix)
+ * until the user decided, keeps the grant the user's did:key signed, and sends
+ * the call again with it. A decline shows at once: throws ConsentFlowError
+ * (reason `consent_not_approved`).
  */
 export async function completeConsent(options: CallSpToolOptions, prompt: ConsentPrompt): Promise<CallSpToolResult> {
-  const approved = await kyaos.consent.awaitConsentHop(prompt.authorizationUrl, { agentDid: options.signer.did, serviceDid: options.serviceDid, timeoutMs: 300_000 });
+  if (prompt.helixConsent === undefined) throw new Error("the SP's challenge names no Helix to wait through");
+  const approved = await kyaos.consent.awaitChallengeConsent({ signer: options.signer, serviceDid: options.serviceDid, helixConsent: prompt.helixConsent, timeoutMs: 300_000 });
   options.grants.put(grantKey(options), approved.hop);
   const result = await callSpTool(options);
   return result.status === 'ok' ? { ...result, consentReused: false } : result;

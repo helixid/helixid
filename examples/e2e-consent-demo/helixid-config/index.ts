@@ -135,11 +135,11 @@ export const AGENT_PRIVILEGE_SCOPES: string[] = [
 ];
 
 /**
- * The traveler's account at both SPs ("ada"). KYA-OS story L3-H: a user is
- * known to Helix only as a pairwise did:key per (service, this id), created on
- * the user's first consent and held by Helix; the id itself is never stored.
- * The agent names the account it acts for in each call's `_meta` (a demo
- * simplification: a production SP takes it from its own session or OAuth).
+ * The agent's own name for the traveler it acts for ("ada"): the agent keeps
+ * each grant under it (callWithConsent's forUser). It is never sent to an SP:
+ * whose consent it is, the SP learns when the traveler signs in on its own
+ * consent page. Helix knows the user only as a pairwise did:key per (service,
+ * the SP's id for her), held by Helix; the id itself is never stored.
  */
 export const DEMO_SERVICE_USER = 'ada';
 
