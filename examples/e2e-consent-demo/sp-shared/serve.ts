@@ -19,6 +19,8 @@ export async function serveSp(definition: SpDefinition): Promise<void> {
     catalog: definition.scopeCatalog.map((entry) => entry.scope),
     windowSeconds: env.consentWindowSeconds,
     allowLoopbackHttp,
+    // The challenge sends the user to this SP's own consent page first: the SP logs them in, then hands them to Helix.
+    loginUrl: `${definition.id === 'airline' ? env.airlineUrl : env.hotelUrl}/consent`,
   });
   const { app } = createSpApp({
     definition,
@@ -31,6 +33,6 @@ export async function serveSp(definition: SpDefinition): Promise<void> {
   app.listen(definition.port, '0.0.0.0', () => {
     console.log(`[${definition.id}] ${definition.displayName} listening on :${definition.port}`);
     console.log(`[${definition.id}] did:web  ${identity.did} (service ${identity.serviceId}, its own key)`);
-    console.log(`[${definition.id}] consent  Helix's consent page at ${env.helixApiUrl}/consent/<request>, per challenge`);
+    console.log(`[${definition.id}] consent  this SP's sign-in at /consent, then Helix's consent page at ${env.helixApiUrl}/consent/<request> with a pass`);
   });
 }

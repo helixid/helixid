@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  CONSENT_PASS_TYP,
   CONSENT_REQUEST_TYP,
   CONSENT_WITHDRAWAL_TYP,
   EnvSigner,
@@ -14,7 +15,8 @@ import {
 import { LIVE_HEDERA_TIMEOUT_MS, onboardLiveAgent, resetLiveTestDatabase, startLiveApi, type LiveApi } from '../utils/liveApi.js';
 
 // KYA-OS story L3-H on the open-source server: a self-custody service whose did:web helixid hosts asks a
-// user's consent, the user approves on the consent page, the root hop is signed by the user's pairwise
+// user's consent; after logging its user in, the service sends them to the consent page with a pass it signed;
+// the user approves there, the root hop is signed by the user's pairwise
 // did:key (the one key helixid holds), and the service withdraws it under that key. The service's did:web
 // is served by helixid itself, so this runs with LIVE_DID_METHOD=web.
 describe.skipIf(process.env['LIVE_DID_METHOD'] !== 'web')('User consent (L3-H) live integration', () => {
@@ -51,9 +53,22 @@ describe.skipIf(process.env['LIVE_DID_METHOD'] !== 'web')('User consent (L3-H) l
     const request = await signed('/v1/consent/requests', await signRequest({ serviceUserId: 'live-user', grant }, service, CONSENT_REQUEST_TYP, `${api.baseUrl}/v1/consent/requests`));
     expect(request.status, JSON.stringify(request.body)).toBe(201);
 
-    const page = await fetch(`${api.baseUrl}/consent/${request.body.id}`);
+    const pagePath = `/consent/${request.body.id}`;
+    // Without the service's pass the page does not open: the user starts at the service, which logs them in.
+    expect((await fetch(`${api.baseUrl}${pagePath}`)).status).toBe(403);
+
+    // The service, having logged in its user, signs a pass for this request and that user and redirects there.
+    const pass = await signRequest(
+      { consentRequestId: request.body.id, serviceUserId: 'live-user', exp: Math.floor(Date.now() / 1000) + 120 },
+      service,
+      CONSENT_PASS_TYP,
+      `${api.baseUrl}${pagePath}`,
+    );
+    const started = await fetch(`${api.baseUrl}${pagePath}?pass=${encodeURIComponent(pass)}`, { redirect: 'manual' });
+    expect(started.status, await started.clone().text()).toBe(303);
+    const cookie = String(started.headers.get('set-cookie')).split(';')[0]!;
+    const page = await fetch(`${api.baseUrl}${pagePath}`, { headers: { cookie } });
     expect(page.status).toBe(200);
-    const cookie = String(page.headers.get('set-cookie')).split(';')[0]!;
     const html = await page.text();
     const field = (name: string): string => new RegExp(`name="${name}" value="([^"]+)"`).exec(html)![1]!;
     const approve = await fetch(`${api.baseUrl}/consent/${request.body.id}/approve`, {

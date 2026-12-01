@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.68.0",
-    "@helixid/mcp-middleware": "^2.0.0",
-    "@helixid/sdk-js": "^2.0.0",
+    "@helixid/mcp-middleware": "^3.0.0",
+    "@helixid/sdk-js": "^3.0.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "dotenv": "^17.4.2",
     "express": "^4.21.2",

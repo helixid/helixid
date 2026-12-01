@@ -4,19 +4,22 @@
 // request proof itself; Helix never holds its key. The consent loop is the
 // SDK's callWithConsent (agent/consentAwareCall.ts): when an SP answers with
 // the signed needs_authorization challenge, the SDK checks the SP's response
-// proof and hands back the consent URL, which is Helix's consent page. There
-// the user's own did:key signs one grant for the agent, for as long as the
-// user chooses.
+// proof and hands back the consent URL, which is the SP's own consent page:
+// the user signs in to the SP there, and the SP sends them on to Helix's
+// consent page, where the user's own did:key signs one grant for the agent,
+// for as long as the user chooses.
 //
 // The browser flow:
 //   1. POST /api/call             -> { status: 'consent_required', consentUrl, pendingId }
-//   2. the UI opens consentUrl (Helix's page, on Helix's origin)
+//   2. the UI opens consentUrl (the SP's sign-in, which then hands the user to Helix's page)
 //   3. the UI calls POST /api/consent/complete { pendingId }: the agent waits
-//      for the user's decision, keeps the grant and sends the call again with it
+//      (through the SP's Helix) for the user's decision, keeps the grant and
+//      sends the call again with it
 //
 // Step 4 of the demo flow short-circuits all of that: /api/call carries the
 // grant held in memory on the first attempt. Grants are never written to a
-// file; after a restart the SDK reads them back from Helix.
+// file; after a restart the SP answers with the grant the user already gave
+// and the SDK picks it up.
 //
 // Tool planning is provider-neutral: Gemini, OpenAI, or Anthropic when a key
 // is configured, with a deterministic scripted fallback when it is not.
@@ -369,7 +372,7 @@ async function main(): Promise<void> {
   app.get('/api/state', (_req, res) => {
     const held = Object.values(SP_BY_ID).map((sp) => {
       const serviceDid = spDids[sp.id];
-      const grant = grants.get(grantKey({ serviceDid, serviceUserId: DEMO_SERVICE_USER }));
+      const grant = grants.get(grantKey({ serviceDid, forUser: DEMO_SERVICE_USER }));
       return {
         sp: sp.id,
         displayName: sp.displayName,
@@ -408,7 +411,8 @@ async function main(): Promise<void> {
     const options: CallSpToolOptions = {
       signer,
       grants,
-      serviceUserId: DEMO_SERVICE_USER,
+      // The agent's own name for its user: keeps her grants apart, never sent to the SP.
+      forUser: DEMO_SERVICE_USER,
       spMcpUrl: `${baseUrl}/api/mcp`,
       serviceDid,
       toolName: body.tool,
@@ -442,7 +446,7 @@ async function main(): Promise<void> {
   });
 
   /**
-   * After the UI opened Helix's consent page: waits for the user's decision,
+   * After the UI opened the SP's consent page: waits for the user's decision,
    * keeps the grant the user's did:key signed, and sends the call again with it.
    */
   app.post('/api/consent/complete', async (req, res) => {
@@ -474,7 +478,7 @@ async function main(): Promise<void> {
   app.listen(env.agentPort, '0.0.0.0', () => {
     log(`Travel Planner Agent listening on :${env.agentPort}`);
     log(`agent DID ${agentDid}`);
-    log(`acting for the SPs' user ${DEMO_SERVICE_USER}`);
+    log(`acting for its user ${DEMO_SERVICE_USER}`);
   });
 }
 

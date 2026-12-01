@@ -20,15 +20,16 @@ and every protected call verified by the SP in-process.
 
 | Step | What happens | What to watch |
 |---|---|---|
-| 1 | User signs in to the agent | the agent acts for the SPs' user `ada`; no consent exists yet |
+| 1 | User signs in to the agent | no consent exists yet; each SP has its own users, and the user signs in to an SP only when it asks for consent |
 | 2 | Search TVM → Delhi | **no consent prompt** — `search_flights` is open and carries no `requiredScope` |
-| 3 | Book a flight (Airline SP, first time) | the SP answers with its signed `needs_authorization` challenge → HelixID's consent page → the user approves → booking succeeds |
+| 3 | Book a flight (Airline SP, first time) | the SP answers with its signed `needs_authorization` challenge → the Airline's own sign-in → HelixID's consent page → the user approves → booking succeeds |
 | 4 | Book a hotel (**different** SP) | a separate prompt; a different key of the user's signs it; the Airline's consent is untouched |
 | 5 | Book a return flight (**same** Airline SP) | **no prompt** — the agent carries the grant it already holds |
 
 The flow is covered end to end by the example's tests, which start a real
 helix-api in process (SQLite, did:web), both SP servers and a self-custody
-agent, and play the user on HelixID's consent page. No LLM is involved:
+agent, and play the user: sign in at the SP, then answer on HelixID's consent
+page. No LLM is involved:
 
 ```bash
 pnpm --filter @helixid/example-e2e-consent-demo test
@@ -51,9 +52,14 @@ pnpm --filter @helixid/example-e2e-consent-demo test
   status lists read live, attenuation, each proof once. No call to HelixID per
   request.
 - **A call without the user's authority** gets the SP's signed
-  `needs_authorization` challenge. Its `authorizationUrl` is HelixID's consent
-  page, for a consent request the SP signed with its key. The agent checks the
-  SP's response proof before showing the URL.
+  `needs_authorization` challenge. Its `authorizationUrl` is the SP's own
+  `/consent` page (`createServiceLoginConsent`); the agent checks the SP's
+  response proof before showing the URL. The agent does not say whose consent
+  it is: the user signs in at the SP (two demo users per SP, in
+  `helixid-config`), and only then does the SP create the consent request at
+  HelixID for that user, sign a short-lived, single-use pass for it and
+  redirect to HelixID's consent page. HelixID runs no sign-in of its own and
+  opens its page only with that pass.
 - **On the consent page** the user picks how long to allow the agent (this
   request only, which is 5 minutes, or 1 hour, 1 day, 7 days or 30 days, never
   longer than the SP allows; `CONSENT_WINDOW_SECONDS`, 30 days by default) and
@@ -62,12 +68,18 @@ pnpm --filter @helixid/example-e2e-consent-demo test
   agent. It is never renewed: when it ends, or the user withdraws it, the user
   is asked again.
 - **The agent runs the loop with one SDK call**, `kyaos.consent.callWithConsent`
-  (`agent/consentAwareCall.ts`). It sends the call with the grant it holds,
-  checks the challenge, asks HelixID for a grant the user already gave, or
-  hands back the consent page link; once the user approved, the call is sent
-  again with the grant. Grants are kept in memory per user and SP; nothing is
-  written to a file. After a restart the SDK reads the grant back from HelixID
-  the first time the SP asks.
+  (`agent/consentAwareCall.ts`). It sends the call with the grant it holds;
+  on a challenge it checks the SP's signature and that the HelixID the
+  challenge names is the SP's own (its DID document says so), and hands back
+  the SP's consent link. The agent never tells the SP who the user is: its
+  `forUser` is only the agent's own name for its user, to keep her grants
+  apart. While the user signs in and decides, the agent waits through the
+  SP's HelixID for the request made for that challenge
+  (`kyaos.consent.awaitChallengeConsent`), so a decline shows at once; once
+  the user approved, the call is sent again with the grant. Grants are kept in
+  memory per user and SP; nothing is written to a file. After a restart the
+  SP answers a new challenge with the grant the user already gave (no second
+  Allow) and the agent picks it up the same way.
 - **Consent never widens what the agent may do.** The consent screen offers
   only the agent's attested scopes ∩ the SP's catalog, and the SP's verifier
   intersects the chain with the agent's card again.
@@ -119,9 +131,12 @@ the consent flow, which is the point of the demo, does not involve the LLM.
 
 Open <http://localhost:4100> and sign in: `traveler` / `demo123`. Ask for a
 dated flight from TVM to Delhi, book option 1: the chat shows a consent card,
-and **Review permissions** opens HelixID's consent page in a popup. Approve
-there; the booking completes on its own. Ask for a Delhi hotel: a second,
-independent consent. Ask for a return flight: it books with no prompt. The
+and **Review permissions** opens Helix Air's sign-in in a popup. Sign in as
+`ada` / `air-demo-ada` (or `grace` / `air-demo-grace`) and Helix Air sends you
+on to HelixID's consent page. Approve there; the booking completes on its own.
+Ask for a Delhi hotel: a second, independent consent, after signing in to
+Helix Stay (`ada` / `stay-demo-ada` or `grace` / `stay-demo-grace`). Ask for a
+return flight: it books with no prompt. The
 right-hand rail shows each SP's consented scopes, how long the grant lasts,
 and the user's key at that SP.
 

@@ -64,9 +64,13 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
    required scope.
 2. **Book it.** The Airline answers with its signed `needs_authorization`
    challenge, so the chat shows a consent card. **Review permissions** opens
-   HelixID's consent page; approve there, and the booking completes on its own.
-3. **Book a hotel.** A *different* Service Provider asks again, and a different
-   key of yours signs it; nothing the Airline was given carries over.
+   Helix Air's own sign-in: sign in as `ada` / `air-demo-ada` (or `grace` /
+   `air-demo-grace`), and Helix Air sends you on to HelixID's consent page;
+   approve there, and the booking completes on its own.
+3. **Book a hotel.** A *different* Service Provider asks again, after you sign
+   in to Helix Stay (`ada` / `stay-demo-ada` or `grace` / `stay-demo-grace`),
+   and a different key of yours signs it; nothing the Airline was given carries
+   over.
 4. **Book a return flight.** No prompt: the agent carries the grant it holds
    for the Airline.
 
@@ -81,9 +85,14 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
   SP, carries the grant. The SP verifies both in-process with
   `helix_mcp_middleware`'s local verifier — no call to HelixID per request.
 - **A call without the user's authority** gets the SP's signed
-  `needs_authorization` challenge; its URL is HelixID's consent page, for a
-  consent request the SP signed. The agent checks the SP's response proof
-  before showing it.
+  `needs_authorization` challenge; its URL is the SP's own `/consent` page
+  (`create_service_login_consent`). The agent checks the SP's response proof,
+  and that the HelixID the challenge names is the SP's own (its DID document
+  says so), before showing it. The agent does not say whose consent it is: the user
+  signs in at the SP (two demo users per SP, in `helixid_config`), and only
+  then does the SP create the consent request at HelixID for that user, sign a
+  short-lived, single-use pass for it and redirect to HelixID's consent page.
+  HelixID runs no sign-in of its own and opens its page only with that pass.
 - **On the consent page** the user picks how long to allow the agent (this
   request only, which is 5 minutes, or 1 hour, 1 day, 7 days or 30 days, never
   longer than the SP allows; `CONSENT_WINDOW_SECONDS`, 30 days by default) and
@@ -92,12 +101,16 @@ Open the agent at <http://localhost:4200> and sign in as `traveler` / `demo123`.
   withdraws it, the user is asked again. The consent screen offers only the
   agent's attested scopes ∩ the SP's catalog.
 - **The agent runs the loop with one SDK call**, `consent.call_with_consent`
-  (`agent/consent_aware_call.py`). It sends the call with the grant it holds,
-  checks the challenge, asks HelixID for a grant the user already gave, or
-  hands back the consent page link; once the user approved, the call is sent
-  again with the grant. Grants are kept in memory per user and SP; nothing is
-  written to a file. After a restart the SDK reads the grant back from HelixID
-  the first time the SP asks.
+  (`agent/consent_aware_call.py`). It sends the call with the grant it holds;
+  on a challenge it checks the SP's signature and its HelixID, and hands back
+  the SP's consent link. Its `for_user` is only the agent's own name for its
+  user, to keep her grants apart; it is not sent to the SP. While the user
+  signs in and decides, the agent waits through the SP's HelixID for the
+  request made for that challenge (`consent.await_challenge_consent`), so a
+  decline shows at once; once the user approved, the call is sent again with
+  the grant. Grants are kept in memory per user and SP; nothing is written to
+  a file. After a restart the SP answers a new challenge with the grant the
+  user already gave (no second Allow) and the agent picks it up the same way.
 
 Each SP logs its own decisions as JSON lines on stdout. Ports, sign-ins and
 troubleshooting for every demo: [`../README.md`](../README.md).

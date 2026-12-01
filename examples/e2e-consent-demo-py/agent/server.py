@@ -4,19 +4,22 @@
 # request proof itself; Helix never holds its key. The consent loop is the
 # SDK's call_with_consent (agent/consent_aware_call.py): when an SP answers
 # with the signed needs_authorization challenge, the SDK checks the SP's
-# response proof and hands back the consent URL, which is Helix's consent
-# page. There the user's own did:key signs one grant for the agent, for as
-# long as the user chooses.
+# response proof and hands back the consent URL, which is the SP's own
+# consent page: the user signs in to the SP there, and the SP sends them on to
+# Helix's consent page, where the user's own did:key signs one grant for the
+# agent, for as long as the user chooses.
 #
 # The browser flow:
 #   1. POST /api/call             -> { status: 'consent_required', consentUrl, pendingId }
-#   2. the UI opens consentUrl (Helix's page, on Helix's origin)
+#   2. the UI opens consentUrl (the SP's sign-in, which then hands the user to Helix's page)
 #   3. the UI calls POST /api/consent/complete { pendingId }: the agent waits
-#      for the user's decision, keeps the grant and sends the call again with it
+#      (through the SP's Helix) for the user's decision, keeps the grant and
+#      sends the call again with it
 #
 # Step 4 of the demo flow short-circuits all of that: /api/call carries the
 # grant held in memory on the first attempt. Grants are never written to a
-# file; after a restart the SDK reads them back from Helix.
+# file; after a restart the SP answers with the grant the user already gave
+# and the SDK picks it up.
 #
 # Tool planning is provider-neutral: Gemini, OpenAI, or Anthropic when a key
 # is configured, with a deterministic scripted fallback when it is not.
@@ -147,7 +150,7 @@ def create_app() -> tuple:
     # The grants the user gave, in memory only, per user and SP.
     grants = helix_consent.ConsentGrants()
     sp_dids = _resolve_sp_dids()
-    # Challenged calls waiting for the user's decision on Helix's page.
+    # Challenged calls waiting for the user's decision (the SP's sign-in, then Helix's page).
     pending_calls: Dict[str, Dict[str, Any]] = {}
 
     planner = (
@@ -378,7 +381,8 @@ def create_app() -> tuple:
         options = CallSpToolOptions(
             signer=signer,
             grants=grants,
-            service_user_id=DEMO_SERVICE_USER,
+            # The agent's own name for its user: keeps her grants apart, never sent to the SP.
+            for_user=DEMO_SERVICE_USER,
             sp_mcp_url=f"{base_url}/api/mcp",
             service_did=service_did,
             tool_name=tool,
@@ -418,7 +422,7 @@ def create_app() -> tuple:
 
     @app.post("/api/consent/complete")
     def consent_complete() -> Any:
-        """After the UI opened Helix's consent page: waits for the user's decision, keeps the grant the
+        """After the UI opened the SP's consent page: waits for the user's decision, keeps the grant the
         user's did:key signed, and sends the call again with it."""
         body = request.get_json(silent=True) or {}
         pending = pending_calls.pop(body.get("pendingId") or "", None)
@@ -446,6 +450,6 @@ if __name__ == "__main__":
     flask_app, resolved_agent_did = create_app()
     log(f"Travel Planner Agent listening on :{env.agent_port}")
     log(f"agent DID {resolved_agent_did}")
-    log(f"acting for the SPs' user {DEMO_SERVICE_USER}")
+    log(f"acting for its user {DEMO_SERVICE_USER}")
     # threaded: /api/consent/complete waits on the user's decision while the page keeps working.
     flask_app.run(host="0.0.0.0", port=env.agent_port, threaded=True)

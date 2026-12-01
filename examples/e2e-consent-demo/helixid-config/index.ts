@@ -34,10 +34,20 @@ export interface DemoTool {
   metadata?: { requiredScope?: string };
 }
 
+/** A user of one SP: demo accounts, so the SP can log its user in before Helix's consent page. */
+export interface DemoUser {
+  username: string;
+  /** Demo only: a real SP checks a password hash, or uses its own sign-in. */
+  password: string;
+  name: string;
+}
+
 export interface SpDefinition {
   id: 'airline' | 'hotel';
   displayName: string;
   port: number;
+  /** This SP's own users. The SP logs one in on its consent page, then sends them to Helix's page. */
+  users: DemoUser[];
   /**
    * Every scope this SP can ask consent for (its catalog). Helix refuses a
    * consent request for a scope the agent is not attested for, so what the
@@ -51,6 +61,10 @@ export const AIRLINE: SpDefinition = {
   id: 'airline',
   displayName: 'Helix Air',
   port: Number(process.env['AIRLINE_PORT'] ?? 4101),
+  users: [
+    { username: 'ada', password: 'air-demo-ada', name: 'Ada Lovelace' },
+    { username: 'grace', password: 'air-demo-grace', name: 'Grace Hopper' },
+  ],
   scopeCatalog: [
     { scope: SCOPES.BOOK_FLIGHTS, label: 'Book flights', description: 'Purchase flights on your behalf' },
     {
@@ -83,6 +97,10 @@ export const HOTEL: SpDefinition = {
   id: 'hotel',
   displayName: 'Helix Stay',
   port: Number(process.env['HOTEL_PORT'] ?? 4102),
+  users: [
+    { username: 'ada', password: 'stay-demo-ada', name: 'Ada Lovelace' },
+    { username: 'grace', password: 'stay-demo-grace', name: 'Grace Hopper' },
+  ],
   scopeCatalog: [
     { scope: SCOPES.BOOK_HOTEL, label: 'Book hotels', description: 'Reserve hotel rooms on your behalf' },
   ],
@@ -117,11 +135,11 @@ export const AGENT_PRIVILEGE_SCOPES: string[] = [
 ];
 
 /**
- * The traveler's account at both SPs ("ada"). KYA-OS story L3-H: a user is
- * known to Helix only as a pairwise did:key per (service, this id), created on
- * the user's first consent and held by Helix; the id itself is never stored.
- * The agent names the account it acts for in each call's `_meta` (a demo
- * simplification: a production SP takes it from its own session or OAuth).
+ * The agent's own name for the traveler it acts for ("ada"): the agent keeps
+ * each grant under it (callWithConsent's forUser). It is never sent to an SP:
+ * whose consent it is, the SP learns when the traveler signs in on its own
+ * consent page. Helix knows the user only as a pairwise did:key per (service,
+ * the SP's id for her), held by Helix; the id itself is never stored.
  */
 export const DEMO_SERVICE_USER = 'ada';
 

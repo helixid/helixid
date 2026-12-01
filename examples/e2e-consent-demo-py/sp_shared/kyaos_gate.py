@@ -5,10 +5,12 @@
 # Helix's consent page, valid for as long as the user chose there. The SP verifies both in-process with
 # helix_mcp_middleware's local verifier (no call to Helix: the cross-border
 # rule). A call without the user's authority gets the signed
-# needs_authorization challenge, whose authorizationUrl is Helix's consent
-# page for a consent request this SP signed (create_helix_consent). Every
-# answer carries this SP's response proof, so the agent can check that the
-# consent URL it shows the user is the one this SP sent.
+# needs_authorization challenge, whose authorizationUrl is this SP's own
+# consent page (create_service_login_consent). There the SP logs its user in,
+# creates the consent request at Helix for that user, and sends them to
+# Helix's consent page with a pass it signed. Every answer carries this SP's
+# response proof, so the agent can check that the consent URL it shows the
+# user is the one this SP sent.
 #
 # The SP keeps its own key (self custody, its did:web hosted by Helix): it
 # signs its consent requests and its response proofs. It holds no key able to
@@ -30,9 +32,9 @@ from helix_mcp_middleware import (
     build_response_proof,
     challenge_tool_result,
     consent_retry_authorizer,
-    create_helix_consent,
     create_local_verifier,
     create_needs_authorization,
+    create_service_login_consent,
 )
 from helix_sdk.crypto.jws import EnvSigner
 from helix_sdk.handshake import generate_nonce
@@ -70,6 +72,7 @@ class Gate:
         catalog: Sequence[str],
         window_seconds: int,
         allow_loopback_http: bool,
+        login_url: str,
     ) -> None:
         self.service_did = service_did
         self._signer = EnvSigner(service_did, kid="key-1", env_var="SP_KEY", env={"SP_KEY": signing_key})
@@ -85,16 +88,18 @@ class Gate:
         if status_list_issuers is not None:
             settings["status_list_issuers"] = status_list_issuers
         self.verifier = create_local_verifier(**settings)
-        consent = create_helix_consent(
+        # The challenge points at this SP's own page; the user is who logs in there, not anyone the agent names.
+        self._consent = create_service_login_consent(
             helix_api_url,
             service_did,
             self._signer,
             window_seconds,
+            login_url,
             display={"serviceName": display_name},
         )
         self.needs_authorization: NeedsAuthorization = create_needs_authorization(
             NeedsAuthorizationOptions(
-                authorization_url=consent.authorization_url,
+                authorization_url=self._consent.authorization_url,
                 authorizer=consent_retry_authorizer(self.verifier),
                 store=MemoryResumeTokenStore(),
                 service_did=service_did,
@@ -121,9 +126,14 @@ class Gate:
             level=result.level,
         )
 
-    def challenge(self, agent_did: str, tool: str, scope: str, service_user_id: str) -> Dict[str, Any]:
-        """The signed challenge for a call lacking ``scope``, for the user this SP names."""
-        return self.needs_authorization.challenge(agent_did=agent_did, tool=tool, scopes=[scope], oauth_subject=service_user_id).challenge
+    def challenge(self, agent_did: str, tool: str, scope: str) -> Dict[str, Any]:
+        """The signed challenge for a call lacking ``scope``: it points at this SP's own consent page."""
+        return self.needs_authorization.challenge(agent_did=agent_did, tool=tool, scopes=[scope]).challenge
+
+    def start_consent(self, start_id: str, username: str, return_url: Optional[str] = None) -> Optional[str]:
+        """After this SP logged its user in: the Helix consent page URL (with the pass) to send them to; None when the
+        user's live grant already answered the request (no Helix page)."""
+        return self._consent.start(start_id, username, return_url=return_url).url
 
     def sign(self, request: Mapping[str, Any], result: Dict[str, Any], outcome: str, client_did: Optional[str] = None) -> Dict[str, Any]:
         """``result`` with this SP's response proof."""

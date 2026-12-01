@@ -1,20 +1,22 @@
 // One Service Provider app. Both demo SPs are this same shape: only the tool
 // catalog and scope strings differ.
 //
-//   POST /api/mcp   MCP endpoint (tools/list + tools/call). Open tools run for
-//                   anyone; a scoped tool needs the user's consent, verified
-//                   from the call itself (see kyaos-gate.ts).
+//   POST /api/mcp        MCP endpoint (tools/list + tools/call). Open tools run
+//                        for anyone; a scoped tool needs the user's consent,
+//                        verified from the call itself (see kyaos-gate.ts).
+//   GET  /consent        This SP's consent page: its own sign-in, then Helix's.
+//   POST /consent/login  The sign-in form's answer.
 //
 // Consent is not a grant this SP signs. A call without the user's authority
-// gets the signed needs_authorization challenge; its authorizationUrl is
-// Helix's consent page, branded as this SP, where the user's own did:key
-// signs one grant for the agent, for as long as the user chooses. The agent
-// sends the call again with that grant; this SP verifies it like any other
-// chain. The SP renders no
-// consent page and holds no key able to sign as a user.
+// gets the signed needs_authorization challenge; its authorizationUrl is this
+// SP's own /consent page. There the SP logs its user in and sends them to
+// Helix's consent page, branded as this SP, with a pass it signed; there the
+// user's own did:key signs one grant for the agent, for as long as the user
+// chooses. The agent sends the call again with that grant; this SP verifies it
+// like any other chain. The SP holds no key able to sign as a user.
 
 import express, { type Express, type Request, type Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { SpDefinition } from '../helixid-config/index.js';
 import type { AuditEmitter } from './audit.js';
 import { challengeToolResult, type Gate } from './kyaos-gate.js';
@@ -55,8 +57,19 @@ interface JsonRpcRequest {
   params?: { name?: string; arguments?: Record<string, unknown>; _meta?: Record<string, unknown> };
 }
 
-/** Which of this SP's users the agent acts for: the demo agent names the traveler's account here (see README). */
-export const SERVICE_USER_META_KEY = 'org.helixid/service-user';
+/** The SP's own sign-in cookie: which of its users is logged in on this browser. */
+const SESSION_COOKIE = 'sp_session';
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+
+function readCookie(header: string | undefined, name: string): string | undefined {
+  for (const part of (header ?? '').split(';')) {
+    const [key, ...value] = part.trim().split('=');
+    if (key === name) return decodeURIComponent(value.join('='));
+  }
+  return undefined;
+}
 
 function jsonRpcResult(id: unknown, result: unknown): Record<string, unknown> {
   return { jsonrpc: '2.0', id: id ?? null, result };
@@ -92,6 +105,72 @@ export function createSpApp(options: SpAppOptions): SpApp {
   // The agent reads `did` from here at startup: Helix minted it at enrollment.
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', sp: definition.id, did: issuer.did, tools: definition.tools.map((tool) => tool.name) });
+  });
+
+  // ── This SP's consent page: its own sign-in, then Helix's consent page ──
+  // The challenge's link lands here (`/consent?start=<id>`). Signed out, the user
+  // sees this SP's login; signed in, the SP creates the consent request at
+  // Helix for that user and redirects there with a pass it signed. Helix runs
+  // no login of its own and opens its page only with that pass.
+  const sessions = new Map<string, string>();
+  const userOf = (req: Request): string | undefined => {
+    const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+    return token === undefined ? undefined : sessions.get(token);
+  };
+  const page = (title: string, body: string): string =>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>` +
+    `<style>body{font-family:system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}label{display:block;margin:.75rem 0 .25rem}input{width:100%;padding:.5rem;box-sizing:border-box}button{margin-top:1rem;padding:.6rem 1.2rem}.error{color:#b00020}</style></head>` +
+    `<body><h1>${escapeHtml(definition.displayName)}</h1>${body}</body></html>`;
+  const loginForm = (startId: string, error?: string): string =>
+    page(
+      `Sign in to ${definition.displayName}`,
+      `<p>Sign in to your ${escapeHtml(definition.displayName)} account to review what the agent asks to do.</p>` +
+        (error === undefined ? '' : `<p class="error" data-testid="sp-login-error">${escapeHtml(error)}</p>`) +
+        `<form method="post" action="/consent/login" data-testid="sp-login-form"><input type="hidden" name="start" value="${escapeHtml(startId)}">` +
+        `<label for="username">Username</label><input id="username" name="username" autocomplete="username" required>` +
+        `<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>` +
+        `<button type="submit" data-testid="sp-login-submit">Sign in</button></form>`,
+    );
+  const sendToHelix = async (res: Response, startId: string, username: string): Promise<void> => {
+    try {
+      const url = await gate.startConsent(startId, username);
+      if (url === undefined) {
+        // The user already allowed this agent here (a live grant answered the request): no Helix page; the agent picks the grant up by itself.
+        log(`CONSENT start for ${username}: already allowed, the live grant answered it`);
+        res.type('html').send(page('Already allowed', '<p data-testid="sp-consent-reused">You already allowed this. You can go back to the agent.</p>'));
+        return;
+      }
+      log(`CONSENT start for ${username}: to Helix's consent page`);
+      res.redirect(303, url);
+    } catch (error) {
+      // An unknown or used start id, or Helix refused the consent request.
+      log(`CONSENT start refused: ${(error as Error).message}`);
+      res.status(410).type('html').send(page('Consent link expired', `<p data-testid="sp-consent-expired">${escapeHtml((error as Error).message)}</p>`));
+    }
+  };
+
+  app.get('/consent', async (req: Request, res: Response) => {
+    const startId = typeof req.query['start'] === 'string' ? req.query['start'] : '';
+    const username = userOf(req);
+    if (username === undefined) {
+      res.type('html').send(loginForm(startId));
+      return;
+    }
+    await sendToHelix(res, startId, username);
+  });
+
+  app.post('/consent/login', express.urlencoded({ extended: false, limit: '8kb' }), async (req: Request, res: Response) => {
+    const { start, username, password } = req.body as { start?: string; username?: string; password?: string };
+    const user = definition.users.find((candidate) => candidate.username === username && candidate.password === password);
+    if (user === undefined) {
+      res.status(401).type('html').send(loginForm(start ?? '', 'Wrong username or password'));
+      return;
+    }
+    const token = randomBytes(24).toString('base64url');
+    sessions.set(token, user.username);
+    res.setHeader('set-cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax`);
+    log(`LOGIN ${user.username}`);
+    await sendToHelix(res, start ?? '', user.username);
   });
 
   app.post('/api/mcp', async (req: Request, res: Response) => {
@@ -161,12 +240,8 @@ export function createSpApp(options: SpAppOptions): SpApp {
 
     if (!scopes.includes(requiredScope)) {
       counters.consentRequired += 1;
-      const serviceUserId = typeof params._meta?.[SERVICE_USER_META_KEY] === 'string' ? (params._meta[SERVICE_USER_META_KEY] as string) : undefined;
-      if (serviceUserId === undefined) {
-        res.json(jsonRpcError(rpc.id, -32602, `Consent for ${requiredScope} needs to know which of this service's users the agent acts for`, { code: 'SERVICE_USER_REQUIRED' }));
-        return;
-      }
-      log(`CONSENT ${toolName}  agent ${verdict.agentDid} lacks ${requiredScope}; challenge for ${serviceUserId}`);
+      // Whose consent it is, the agent does not say: the user logs in at this SP's consent page.
+      log(`CONSENT ${toolName}  agent ${verdict.agentDid} lacks ${requiredScope}; challenge points at this SP's consent page`);
       audit.emit({
         event: 'authorization.denied',
         correlationId,
@@ -180,7 +255,7 @@ export function createSpApp(options: SpAppOptions): SpApp {
       });
       let challenge;
       try {
-        challenge = await gate.challenge({ agentDid: verdict.agentDid, tool: toolName, scope: requiredScope, serviceUserId });
+        challenge = await gate.challenge({ agentDid: verdict.agentDid, tool: toolName, scope: requiredScope });
       } catch (error) {
         // Helix refused the consent request (an agent not attested for the scope, say): no URL to send.
         log(`DENIED  ${toolName}  consent request refused: ${(error as Error).message}`);
