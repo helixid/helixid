@@ -20,8 +20,8 @@ afterAll(async () => {
   await h?.stop();
 });
 
-async function askConsent(sp: Harness['airline'], tool: string, args: Record<string, unknown>): Promise<ConsentPrompt> {
-  const first = await callSpTool(h.callOptions(sp, tool, args));
+async function askConsent(sp: Harness['airline'], tool: string, args: Record<string, unknown>, forUser?: string): Promise<ConsentPrompt> {
+  const first = await callSpTool({ ...h.callOptions(sp, tool, args), ...(forUser === undefined ? {} : { forUser }) });
   if (first.status !== 'consent_required') throw new Error(`expected a consent challenge, got ${JSON.stringify(first)}`);
   return first.prompt;
 }
@@ -82,14 +82,16 @@ describe('the 5-step flow', () => {
 
 describe('consent is refused and isolated', () => {
   it('declining on the consent page: the agent is told so and books nothing', async () => {
-    h.grants.drop({ serviceDid: h.hotel.serviceDid, user: DEMO_SERVICE_USER });
-    const prompt = await askConsent(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' });
+    // Another person the agent acts for: under its own label nothing is cached or filed (ada's grant, filed under
+    // hers, would come back from Helix with no question asked).
+    const forUser = 'declining-traveller';
+    const prompt = await askConsent(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' }, forUser);
     // Signed in as the Hotel's other user, who has given no grant (ada's grant there is still live, and the Hotel would reuse it).
     await h.decide(prompt.authorizationUrl, 'deny', 'grace');
-    const failure = await completeConsent(h.callOptions(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' }), prompt).catch((error: unknown) => error);
+    const failure = await completeConsent({ ...h.callOptions(h.hotel, 'book_hotel', { hotelId: 'HS-DEL-2' }), forUser }, prompt).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ConsentFlowError);
     expect((failure as ConsentFlowError).reason).toBe(kyaos.consent.ConsentReasons.NOT_APPROVED);
-    expect(h.grantAt(h.hotel)).toBeUndefined();
+    expect(h.grants.get({ serviceDid: h.hotel.serviceDid, user: forUser })).toBeUndefined();
   });
 
   it("the Airline's grant is no authority at the Hotel: the Hotel challenges instead of booking", async () => {
