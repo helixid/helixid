@@ -396,9 +396,12 @@ model ConsentRequest {
   consentId          String?
   // SHA-256 of the challenge's start reference: the agent that got the challenge asks about this request by it.
   challengeRefHash   String?
+  // The agent's own label for the person it acts for, filed when it picked up the grant: SHA-256 salted with the agent DID.
+  agentLabelHash     String?
 
   @@index([agentDid])
   @@index([serviceDid, challengeRefHash])
+  @@index([agentDid, serviceDid, agentLabelHash])
   @@map("consent_requests")
 }
 
