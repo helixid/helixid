@@ -394,8 +394,11 @@ model ConsentRequest {
   createdAt          DateTime  @default(now())
   decidedAt          DateTime?
   consentId          String?
+  // SHA-256 of the challenge's start reference: the agent that got the challenge asks about this request by it.
+  challengeRefHash   String?
 
   @@index([agentDid])
+  @@index([serviceDid, challengeRefHash])
   @@map("consent_requests")
 }
 

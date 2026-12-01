@@ -269,6 +269,8 @@ const custodyService = new CustodyService({
   services: serviceRepository,
   auditTrail,
   host: config.DID_DOMAIN,
+  // Named in every service's DID document (#helix): the Helix its consent requests go to, which agents check.
+  helixApiUrl: config.API_BASE_URL,
   didCache,
   recheck: custodyRecheckSettings(config),
   // An agent's card: its active base visas (capability attestations); no responsible party, no identity credential.
