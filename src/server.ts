@@ -256,7 +256,7 @@ const serviceProviderService = new ServiceProviderService(
 
 // KYA-OS stories F-3 and C-A on the open-source server: Helix-hosted agents
 // with their DID documents and Entity Cards, self-custody only. The agent
-// generates and holds its key (helix init / helix activate); Helix learns only
+// generates and holds its key (helix init); Helix learns only
 // the public JWK. So there is no DbKeyStore here: the custody service gets a
 // KeyStore that holds nothing, the custody routes refuse keyCustody 'helix'
 // and /sign (see self-custody.ts), and no grant, hop or status list is signed
