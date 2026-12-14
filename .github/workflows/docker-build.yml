@@ -35,6 +35,10 @@ jobs:
 
       - name: Build image
         uses: docker/build-push-action@v6
+        env:
+          # Skip the .dockerbuild build-record artifact; it fills the org's
+          # artifact storage quota.
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           file: ./Dockerfile
